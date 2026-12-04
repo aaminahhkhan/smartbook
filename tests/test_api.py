@@ -229,3 +229,206 @@ def test_text_upload_image_syllabus_json_and_report_endpoints(tmp_path: Path):
     rep_html = client.get(f"/api/books/{session_id}/report?format=html")
     assert rep_html.status_code == 200
     assert "SmartBook Syllabus Marking Report" in rep_html.text
+
+
+def test_load_book_and_syllabus_from_url(tmp_path: Path, monkeypatch):
+    from smartbook.remote_fetch import RemoteFile, normalize_remote_url
+
+    sample_path = create_sample_scanned_pdf(tmp_path / "remote_book.pdf", num_pages=25)
+    book_bytes = sample_path.read_bytes()
+    syllabus_png = _make_syllabus_png(["Exclude pages 5 to 7"])
+
+    def fake_download(raw_url: str, expected: str = "pdf", max_bytes: int = 0, transport=None, progress=None):
+        normalize_remote_url(raw_url)
+        if expected == "pdf":
+            assert "1BookFileId12345" in raw_url
+            if progress is not None:
+                progress(len(book_bytes) // 2, len(book_bytes))
+                progress(len(book_bytes), len(book_bytes))
+            return RemoteFile(
+                filename="remote_physics.pdf",
+                content=book_bytes,
+                content_type="application/pdf",
+                final_url=raw_url,
+            )
+        assert "1SylImageId12345" in raw_url
+        if progress is not None:
+            progress(len(syllabus_png), len(syllabus_png))
+        return RemoteFile(
+            filename="syllabus_page.png",
+            content=syllabus_png,
+            content_type="image/png",
+            final_url=raw_url,
+        )
+
+    monkeypatch.setattr("smartbook.api.download_remote_file", fake_download)
+    client = TestClient(create_app(storage_root=tmp_path / "storage"))
+
+    # Folder URL rejected immediately with 400
+    bad_book = client.post(
+        "/api/books/from-url",
+        json={"url": "https://drive.google.com/drive/folders/1FolderId12345"},
+    )
+    assert bad_book.status_code == 400
+    assert "folder" in bad_book.json()["detail"].lower()
+
+    # Load textbook from Google Drive link
+    book_res = client.post(
+        "/api/books/from-url",
+        json={"url": "https://drive.google.com/file/d/1BookFileId12345/view?usp=sharing"},
+    )
+    assert book_res.status_code == 200
+    book_data = book_res.json()
+    session_id = book_data["session_id"]
+    assert book_data["filename"] == "remote_physics.pdf"
+    assert book_data["page_count"] == 25
+
+    preview = client.get(f"/api/books/{session_id}/pages/1?zoom=1.0")
+    assert preview.status_code == 200
+    assert preview.content.startswith(b"\x89PNG")
+
+    orig = client.get(f"/api/books/{session_id}/original")
+    assert orig.status_code == 200
+    assert orig.content == book_bytes
+
+    # Reject invalid syllabus link immediately
+    bad_syl = client.post(
+        f"/api/books/{session_id}/syllabus/from-url",
+        json={"url": "https://drive.google.com/drive/folders/1FolderId12345", "action": "exclude"},
+    )
+    assert bad_syl.status_code == 400
+
+    # Load syllabus image from Google Drive link -> OCRs "Exclude pages 5 to 7"
+    syl_res = client.post(
+        f"/api/books/{session_id}/syllabus/from-url",
+        json={"url": "https://drive.google.com/file/d/1SylImageId12345/view", "action": "exclude"},
+    )
+    assert syl_res.status_code == 200
+    job_id = syl_res.json()["job_id"]
+    job_data = {}
+    for _ in range(120):
+        job_data = client.get(f"/api/books/{session_id}/jobs/{job_id}").json()
+        if job_data["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert job_data["status"] == "done"
+    assert job_data["marked_pages"] == [5, 6, 7]
+
+    # Async textbook download job (/api/books/from-url/start + /api/books/downloads/{job_id})
+    bad_start = client.post(
+        "/api/books/from-url/start",
+        json={"url": "https://drive.google.com/drive/folders/1FolderId12345"},
+    )
+    assert bad_start.status_code == 400
+
+    dl_start = client.post(
+        "/api/books/from-url/start",
+        json={"url": "https://drive.google.com/file/d/1BookFileId12345/view"},
+    )
+    assert dl_start.status_code == 200
+    dl_id = dl_start.json()["job_id"]
+    dl_status = {}
+    for _ in range(60):
+        dl_status = client.get(f"/api/books/downloads/{dl_id}").json()
+        if dl_status["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert dl_status["status"] == "done"
+    assert dl_status["total_bytes"] == len(book_bytes)
+    assert dl_status["downloaded_bytes"] == len(book_bytes)
+    assert dl_status["book"]["filename"] == "remote_physics.pdf"
+
+
+def test_saved_books_library_and_url_cache_persistence(tmp_path: Path, monkeypatch):
+    from smartbook.remote_fetch import RemoteFile
+
+    storage_dir = tmp_path / "storage"
+    sample_path = create_sample_scanned_pdf(tmp_path / "persisted_book.pdf", num_pages=25)
+    book_bytes = sample_path.read_bytes()
+    syllabus_png = _make_syllabus_png(["Exclude pages 8 to 9"])
+    calls = {"book": 0, "syllabus": 0}
+
+    def counting_download(raw_url: str, expected: str = "pdf", max_bytes: int = 0, transport=None, progress=None):
+        if expected == "pdf":
+            calls["book"] += 1
+            if progress:
+                progress(len(book_bytes), len(book_bytes))
+            return RemoteFile(
+                filename="saved_physics_book.pdf",
+                content=book_bytes,
+                content_type="application/pdf",
+                final_url=raw_url,
+            )
+        calls["syllabus"] += 1
+        if progress:
+            progress(len(syllabus_png), len(syllabus_png))
+        return RemoteFile(
+            filename="saved_syllabus.png",
+            content=syllabus_png,
+            content_type="image/png",
+            final_url=raw_url,
+        )
+
+    monkeypatch.setattr("smartbook.api.download_remote_file", counting_download)
+
+    book_url = "https://drive.google.com/file/d/1PersistBook12345/view?usp=sharing"
+    syl_url = "https://drive.google.com/file/d/1PersistSyl123456/view?usp=sharing"
+
+    # Server instance #1: load book & syllabus by link
+    client1 = TestClient(create_app(storage_root=storage_dir))
+    r1 = client1.post("/api/books/from-url", json={"url": book_url})
+    assert r1.status_code == 200
+    s1 = r1.json()["session_id"]
+
+    syl1 = client1.post(f"/api/books/{s1}/syllabus/from-url", json={"url": syl_url, "action": "exclude"})
+    assert syl1.status_code == 200
+    jid1 = syl1.json()["job_id"]
+    for _ in range(120):
+        jd1 = client1.get(f"/api/books/{s1}/jobs/{jid1}").json()
+        if jd1["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert jd1["marked_pages"] == [8, 9]
+    assert calls == {"book": 1, "syllabus": 1}
+
+    saved_list = client1.get("/api/books/saved").json()["books"]
+    assert len(saved_list) == 1
+    book_id = saved_list[0]["book_id"]
+    assert saved_list[0]["filename"] == "saved_physics_book.pdf"
+    assert saved_list[0]["from_link"] is True
+
+    # Simulate server restart (fresh FastAPI app pointing at same storage_dir)
+    client2 = TestClient(create_app(storage_root=storage_dir))
+    saved_after_restart = client2.get("/api/books/saved").json()["books"]
+    assert len(saved_after_restart) == 1
+    assert saved_after_restart[0]["book_id"] == book_id
+
+    # Loading same book URL + same syllabus URL hits local library & cache (no extra downloads!)
+    r2 = client2.post("/api/books/from-url", json={"url": "https://drive.google.com/open?id=1PersistBook12345"})
+    assert r2.status_code == 200
+    s2 = r2.json()["session_id"]
+    syl2 = client2.post(
+        f"/api/books/{s2}/syllabus/from-url",
+        json={"url": "https://drive.google.com/open?id=1PersistSyl123456", "action": "exclude"},
+    )
+    assert syl2.status_code == 200
+    jid2 = syl2.json()["job_id"]
+    for _ in range(120):
+        jd2 = client2.get(f"/api/books/{s2}/jobs/{jid2}").json()
+        if jd2["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert jd2["marked_pages"] == [8, 9]
+    assert calls == {"book": 1, "syllabus": 1}
+
+    # Instant open from Saved Books endpoint preserves exact original bytes
+    reopen = client2.post(f"/api/books/saved/{book_id}/open")
+    assert reopen.status_code == 200
+    s3 = reopen.json()["session_id"]
+    assert client2.get(f"/api/books/{s3}/original").content == book_bytes
+
+    # Deleting removes from Saved Books
+    deleted = client2.delete(f"/api/books/saved/{book_id}")
+    assert deleted.status_code == 200
+    assert deleted.json()["books"] == []
+    assert client2.get("/api/books/saved").json()["books"] == []

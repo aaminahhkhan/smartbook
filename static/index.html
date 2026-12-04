@@ -17,351 +17,423 @@
       <div class="brand-mark" aria-hidden="true">SB</div>
       <div>
         <h1>SmartBook</h1>
-        <p class="subtitle">PDF, Photo &amp; Text Syllabus Marker</p>
+        <p class="subtitle">Mark excluded syllabus pages on your PDF</p>
       </div>
     </div>
+
+    <nav class="stepper" aria-label="Progress">
+      <span id="stepInd1" class="step-pill active">1. Open Book</span>
+      <span class="step-sep" aria-hidden="true">→</span>
+      <span id="stepInd2" class="step-pill">2. Add Syllabus</span>
+      <span class="step-sep" aria-hidden="true">→</span>
+      <span id="stepInd3" class="step-pill">3. Download</span>
+    </nav>
+
     <div class="topbar-actions">
-      <button id="installPwaBtn" class="btn btn-outline hidden" type="button">Install App</button>
-      <span class="phase-pill">Local &amp; Free OCR</span>
+      <button id="installPwaBtn" class="btn btn-outline btn-sm hidden" type="button">Install App</button>
     </div>
   </header>
 
-  <div class="notice-banner" role="status">
-    <strong>Important:</strong> Marks are a study aid only — always check them against your official exam syllabus. Your original uploaded PDF is <strong>never modified</strong>.
-  </div>
-
   <main class="workspace">
-    <!-- Left panel: Upload -> Add Rules -> Review -> Export -->
+    <!-- Left panel: Clean 3-step guided workflow -->
     <aside class="sidebar">
-      <!-- Step 1: Upload Book -->
-      <section class="card">
+      <!-- Step 1: Open Your Book -->
+      <section class="card" id="step1Card">
         <div class="step-header">
           <span class="step-badge">1</span>
-          <h2>Choose Textbook PDF</h2>
+          <h2>Open Your Book</h2>
         </div>
 
-        <label class="upload-dropzone" id="uploadDropzone" for="pdfInput">
-          <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
-          <span class="upload-title">Click to upload textbook PDF</span>
-          <span class="upload-hint">or drag &amp; drop here (scanned or digital PDFs)</span>
-        </label>
-
-        <div class="or-divider"><span>or test immediately</span></div>
-
-        <button id="loadSampleBtn" class="btn btn-secondary btn-full" type="button">
-          Load 25-Page Sample Scanned Book
-        </button>
-
-        <div id="bookInfoBox" class="book-info hidden">
-          <div class="book-info-row">
+        <div id="bookInfoBox" class="book-bar hidden">
+          <div class="book-bar-main">
             <strong id="bookName">—</strong>
-            <span id="bookTypeBadge" class="badge">Scanned</span>
+            <div class="book-bar-meta">
+              <span id="bookPages">0 pages</span>
+              <span>·</span>
+              <span id="bookTypeBadge" class="badge">Scanned</span>
+              <span>·</span>
+              <a id="downloadOriginalLink" href="#" target="_blank" rel="noopener">Original</a>
+            </div>
           </div>
-          <div class="book-meta">
-            <span id="bookPages">0 pages</span>
-            <span>·</span>
-            <a id="downloadOriginalLink" href="#" target="_blank" rel="noopener">Original (unchanged)</a>
+          <button id="changeBookBtn" class="btn btn-outline btn-sm" type="button">Change</button>
+        </div>
+
+        <div id="bookPickerBody">
+          <label class="upload-dropzone" id="uploadDropzone" for="pdfInput">
+            <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
+            <span class="upload-title">Upload Textbook PDF</span>
+            <span class="upload-hint">Click to browse or drag &amp; drop</span>
+          </label>
+
+          <div class="or-divider"><span>or paste a link</span></div>
+          <div class="url-row">
+            <input
+              id="bookUrlInput"
+              class="input"
+              type="url"
+              placeholder="Paste Google Drive or PDF link..."
+            />
+            <button id="loadBookUrlBtn" class="btn btn-primary" type="button">Load</button>
+          </div>
+          <div id="bookDownloadProgressWrap" class="progress-wrap hidden">
+            <div class="progress-bar-bg">
+              <div id="bookDownloadProgressBar" class="progress-bar-fill"></div>
+            </div>
+            <p id="bookDownloadProgressText" class="muted-small">Connecting...</p>
+          </div>
+          <div id="bookUrlError" class="error-box hidden" role="alert"></div>
+
+          <div id="savedBooksSection" class="saved-books hidden">
+            <div class="saved-books-header">Saved Books (instant open)</div>
+            <ul id="savedBooksList" class="saved-books-list"></ul>
+          </div>
+
+          <div class="sample-footer">
+            <button id="loadSampleBtn" class="btn-link" type="button">
+              Try with a 25-page sample book
+            </button>
           </div>
         </div>
       </section>
 
-      <!-- Step 2: Add Syllabus Rules (Upload / Type / Manual) -->
-      <section class="card" id="rulesCard">
+      <!-- Step 2: Add Smart Syllabus -->
+      <section class="card card-locked" id="step2Card">
         <div class="step-header">
           <span class="step-badge">2</span>
-          <h2>Supply Syllabus Rules</h2>
+          <h2>Add Smart Syllabus</h2>
         </div>
 
-        <div class="tab-bar" role="tablist" aria-label="Rule input methods">
-          <button class="tab-btn active" type="button" data-tab="upload" role="tab" aria-selected="true">
-            Upload File
-          </button>
-          <button class="tab-btn" type="button" data-tab="text" role="tab" aria-selected="false">
-            Type / Paste
-          </button>
-          <button class="tab-btn" type="button" data-tab="manual" role="tab" aria-selected="false">
-            Manual
-          </button>
-        </div>
+        <p id="step2LockedHint" class="locked-hint">
+          Open a textbook in Step 1 to add your syllabus.
+        </p>
 
-        <!-- Tab 1: Upload PDF / Photo / Text / JSON -->
-        <div id="tabUpload" class="tab-panel">
-          <fieldset id="uploadSyllabusFieldset" disabled>
-            <label class="field-label" for="uploadSyllabusAction">What does this syllabus list?</label>
-            <select id="uploadSyllabusAction" class="input">
-              <option value="exclude">Excluded topics (mark in red)</option>
-              <option value="include">Included topics only (highlight green — safe mode)</option>
-            </select>
-
-            <label class="upload-dropzone upload-dropzone-compact" id="syllabusDropzone" for="syllabusFileInput">
-              <input
-                id="syllabusFileInput"
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.md,.json"
-                hidden
-              />
-              <span class="upload-title">Upload Smart Syllabus PDF, Photo, or Text</span>
-              <span class="upload-hint">CamScanner PDFs, phone photos, screenshots, .txt, or .json</span>
-            </label>
-          </fieldset>
-        </div>
-
-        <!-- Tab 2: Type / Paste List -->
-        <div id="tabText" class="tab-panel hidden">
-          <fieldset id="textSyllabusFieldset" disabled>
-            <label class="field-label" for="textSyllabusAction">Default action for lines without "Exclude"/"Include"</label>
-            <select id="textSyllabusAction" class="input">
-              <option value="exclude">Exclude listed items (Red)</option>
-              <option value="include">Include listed items (Green — safe mode)</option>
-            </select>
-
-            <label class="field-label" for="textRulesInput">Paste or type rules (one per line)</label>
-            <textarea
-              id="textRulesInput"
-              class="input textarea"
-              rows="6"
-              placeholder="Exclude Chapter 11&#10;Exclude 10.2 Specific heat capacity&#10;MCQs: 10.3, 10.4, 10.5&#10;Exclude Exercise 4.2 Q1 to Q5, 7&#10;Pages 45 to 60 not included"
-            ></textarea>
-
-            <button id="parseTextBtn" class="btn btn-primary btn-full" type="button">
-              Parse &amp; Locate Rules
+        <div id="step2Body" class="hidden">
+          <div class="tab-bar" role="tablist" aria-label="Rule input methods">
+            <button class="tab-btn active" type="button" data-tab="upload" role="tab" aria-selected="true">
+              File / Link
             </button>
-          </fieldset>
-        </div>
+            <button class="tab-btn" type="button" data-tab="text" role="tab" aria-selected="false">
+              Type List
+            </button>
+            <button class="tab-btn" type="button" data-tab="manual" role="tab" aria-selected="false">
+              Manual
+            </button>
+          </div>
 
-        <!-- Tab 3: Manual Form (Phase 1) -->
-        <div id="tabManual" class="tab-panel hidden">
-          <form id="ruleForm" class="rule-form">
-            <fieldset id="ruleFieldset" disabled>
-              <label class="field-label" for="ruleMode">What do you want to mark?</label>
-              <select id="ruleMode" class="input">
-                <option value="page_range">Page range (e.g. pages 10 to 20)</option>
-                <option value="chapter">Whole chapter (pages + first-page box)</option>
-                <option value="selected_pages">Selected pages (e.g. 3, 5, 10-12)</option>
-                <option value="region">Part of current page (draw box on preview)</option>
-              </select>
+          <!-- Tab 1: Upload File or Paste Link -->
+          <div id="tabUpload" class="tab-panel">
+            <fieldset id="uploadSyllabusFieldset" disabled>
+              <label class="upload-dropzone upload-dropzone-compact" id="syllabusDropzone" for="syllabusFileInput">
+                <input
+                  id="syllabusFileInput"
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.md,.json"
+                  hidden
+                />
+                <span class="upload-title">Upload Smart Syllabus</span>
+                <span class="upload-hint">PDF, photo, or screenshot</span>
+              </label>
 
-              <!-- Page Range fields -->
-              <div id="modePageRange" class="mode-group">
-                <div class="two-col">
-                  <div>
-                    <label class="field-label" for="rangeStart">From page</label>
-                    <input id="rangeStart" class="input" type="number" min="1" value="10" />
-                  </div>
-                  <div>
-                    <label class="field-label" for="rangeEnd">To page</label>
-                    <input id="rangeEnd" class="input" type="number" min="1" value="20" />
-                  </div>
+              <div class="or-divider"><span>or paste a link</span></div>
+              <div class="url-row">
+                <input
+                  id="syllabusUrlInput"
+                  class="input"
+                  type="url"
+                  placeholder="Paste Google Drive or syllabus link..."
+                />
+                <button id="loadSyllabusUrlBtn" class="btn btn-primary" type="button">Fetch</button>
+              </div>
+
+              <details class="more-options">
+                <summary>Options</summary>
+                <div class="more-options-body">
+                  <label class="field-label" for="uploadSyllabusAction">What does this syllabus list?</label>
+                  <select id="uploadSyllabusAction" class="input">
+                    <option value="exclude">Excluded topics (mark in red)</option>
+                    <option value="include">Included topics only (highlight green)</option>
+                  </select>
                 </div>
-                <label class="field-label" for="rangeLabel">Label (optional)</label>
-                <input id="rangeLabel" class="input" type="text" placeholder="e.g. Excluded syllabus pages" />
-              </div>
-
-              <!-- Chapter fields -->
-              <div id="modeChapter" class="mode-group hidden">
-                <label class="field-label" for="chapterName">Chapter name or number</label>
-                <input id="chapterName" class="input" type="text" placeholder="e.g. Chapter 2: Kinematics" />
-                <div class="two-col">
-                  <div>
-                    <label class="field-label" for="chapterStart">First page</label>
-                    <input id="chapterStart" class="input" type="number" min="1" value="10" />
-                  </div>
-                  <div>
-                    <label class="field-label" for="chapterEnd">Last page</label>
-                    <input id="chapterEnd" class="input" type="number" min="1" value="20" />
-                  </div>
-                </div>
-                <label class="checkbox-row">
-                  <input id="chapterBanner" type="checkbox" checked />
-                  <span>Use red <strong>"EXCLUDED" banner</strong> on every page (+ box on chapter's first page)</span>
-                </label>
-              </div>
-
-              <!-- Selected Pages fields -->
-              <div id="modeSelectedPages" class="mode-group hidden">
-                <label class="field-label" for="selectedPagesInput">Page numbers or ranges</label>
-                <input id="selectedPagesInput" class="input" type="text" placeholder="e.g. 3, 5, 10-12, 18" />
-                <label class="field-label" for="selectedPagesLabel">Label (optional)</label>
-                <input id="selectedPagesLabel" class="input" type="text" placeholder="e.g. Excluded exercises" />
-              </div>
-
-              <!-- Region Draw fields -->
-              <div id="modeRegion" class="mode-group hidden">
-                <p class="helper-text">
-                  Click and drag directly on the page preview on the right to select the excluded part of page <strong id="regionPageNum">1</strong>.
-                </p>
-                <div id="regionCoordsDisplay" class="region-status">No area drawn yet — drag on the page preview.</div>
-                <label class="field-label" for="regionLabel">Label (optional)</label>
-                <input id="regionLabel" class="input" type="text" placeholder="e.g. Exercise 2.1 Q4-Q5" />
-              </div>
-
-              <!-- Mark Style -->
-              <div id="markStyleWrapper">
-                <label class="field-label">Mark style</label>
-                <div class="style-picker" role="radiogroup" aria-label="Mark style">
-                  <label class="style-option">
-                    <input type="radio" name="markStyle" value="cross" checked />
-                    <span>Cross (X)</span>
-                  </label>
-                  <label class="style-option">
-                    <input type="radio" name="markStyle" value="strike" />
-                    <span>Line Cut</span>
-                  </label>
-                  <label class="style-option">
-                    <input type="radio" name="markStyle" value="box" />
-                    <span>Red Box</span>
-                  </label>
-                  <label class="style-option">
-                    <input type="radio" name="markStyle" value="box_cross" />
-                    <span>Box + Cross</span>
-                  </label>
-                  <label class="style-option">
-                    <input type="radio" name="markStyle" value="highlight" />
-                    <span>Highlight</span>
-                  </label>
-                </div>
-              </div>
-
-              <!-- Opacity & Thickness -->
-              <div class="two-col sliders-row">
-                <div>
-                  <label class="field-label" for="opacitySlider">
-                    Opacity: <span id="opacityVal">35%</span>
-                  </label>
-                  <input id="opacitySlider" type="range" min="15" max="85" value="35" />
-                </div>
-                <div>
-                  <label class="field-label" for="thicknessSlider">
-                    Thickness: <span id="thicknessVal">2.5 pt</span>
-                  </label>
-                  <input id="thicknessSlider" type="range" min="1" max="7" step="0.5" value="2.5" />
-                </div>
-              </div>
-
-              <button id="addRuleBtn" class="btn btn-primary btn-full" type="submit">
-                + Add Rule &amp; Preview Marks
-              </button>
+              </details>
             </fieldset>
-          </form>
-        </div>
-
-        <!-- Shared Progress, Errors & Warnings -->
-        <div id="syllabusProgressWrap" class="progress-wrap hidden">
-          <div class="progress-bar-bg">
-            <div id="syllabusProgressBar" class="progress-bar-fill"></div>
-          </div>
-          <p id="syllabusProgressText" class="muted-small">Reading syllabus...</p>
-        </div>
-
-        <div id="ruleError" class="error-box hidden" role="alert"></div>
-        <div id="warningsBox" class="warning-box hidden" role="status">
-          <strong>Check carefully:</strong>
-          <ul id="warningsList"></ul>
-        </div>
-
-        <!-- Active Rules Review List -->
-        <div class="rules-list-section" id="rulesReviewSection">
-          <div class="rules-list-header">
-            <h3>Rules (<span id="rulesCount">0</span>)</h3>
-            <span id="markedPagesCount" class="muted-small">0 pages marked</span>
           </div>
 
-          <div class="filter-pills" role="group" aria-label="Filter rules">
-            <button class="filter-pill active" type="button" data-filter="all">
-              All (<span id="countAll">0</span>)
-            </button>
-            <button class="filter-pill" type="button" data-filter="confirmed">
-              Confirmed (<span id="countConfirmed">0</span>)
-            </button>
-            <button class="filter-pill" type="button" data-filter="needs_review">
-              Needs Review (<span id="countReview">0</span>)
-            </button>
+          <!-- Tab 2: Type / Paste List -->
+          <div id="tabText" class="tab-panel hidden">
+            <fieldset id="textSyllabusFieldset" disabled>
+              <label class="field-label" for="textRulesInput">Type or paste topics (one per line)</label>
+              <textarea
+                id="textRulesInput"
+                class="input textarea"
+                rows="5"
+                placeholder="Exclude Chapter 11&#10;Exclude 10.2 Specific heat capacity&#10;MCQs: 10.3, 10.4, 10.5&#10;Pages 45 to 60 not included"
+              ></textarea>
+
+              <button id="parseTextBtn" class="btn btn-primary btn-full" type="button">
+                Find &amp; Mark Topics
+              </button>
+
+              <details class="more-options">
+                <summary>Options</summary>
+                <div class="more-options-body">
+                  <label class="field-label" for="textSyllabusAction">Default action</label>
+                  <select id="textSyllabusAction" class="input">
+                    <option value="exclude">Exclude listed items (Red)</option>
+                    <option value="include">Include listed items (Green)</option>
+                  </select>
+                </div>
+              </details>
+            </fieldset>
           </div>
 
-          <div class="rules-toolbar">
-            <button id="approveAllBtn" class="btn btn-outline btn-sm hidden" type="button">
-              ✓ Approve All Located
-            </button>
-            <a id="exportJsonLink" class="btn btn-outline btn-sm disabled-link" href="#" download>
-              Export JSON
-            </a>
-            <button id="importJsonBtn" class="btn btn-outline btn-sm" type="button" disabled>
-              Import JSON
-            </button>
-            <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
+          <!-- Tab 3: Manual Mark -->
+          <div id="tabManual" class="tab-panel hidden">
+            <form id="ruleForm" class="rule-form">
+              <fieldset id="ruleFieldset" disabled>
+                <label class="field-label" for="ruleMode">Area to mark</label>
+                <select id="ruleMode" class="input">
+                  <option value="page_range">Page range (e.g. pages 10 to 20)</option>
+                  <option value="chapter">Whole chapter (pages + banner)</option>
+                  <option value="selected_pages">Selected pages (e.g. 3, 5, 10-12)</option>
+                  <option value="region">Part of this page (draw on preview)</option>
+                </select>
+
+                <!-- Page Range -->
+                <div id="modePageRange" class="mode-group">
+                  <div class="two-col">
+                    <div>
+                      <label class="field-label" for="rangeStart">From</label>
+                      <input id="rangeStart" class="input" type="number" min="1" value="10" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="rangeEnd">To</label>
+                      <input id="rangeEnd" class="input" type="number" min="1" value="20" />
+                    </div>
+                  </div>
+                  <label class="field-label" for="rangeLabel">Label (optional)</label>
+                  <input id="rangeLabel" class="input" type="text" placeholder="e.g. Excluded pages" />
+                </div>
+
+                <!-- Chapter -->
+                <div id="modeChapter" class="mode-group hidden">
+                  <label class="field-label" for="chapterName">Chapter name</label>
+                  <input id="chapterName" class="input" type="text" placeholder="e.g. Chapter 2: Kinematics" />
+                  <div class="two-col">
+                    <div>
+                      <label class="field-label" for="chapterStart">First page</label>
+                      <input id="chapterStart" class="input" type="number" min="1" value="10" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="chapterEnd">Last page</label>
+                      <input id="chapterEnd" class="input" type="number" min="1" value="20" />
+                    </div>
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="chapterBanner" type="checkbox" checked />
+                    <span>Show red <strong>"EXCLUDED" banner</strong> on each page</span>
+                  </label>
+                </div>
+
+                <!-- Selected Pages -->
+                <div id="modeSelectedPages" class="mode-group hidden">
+                  <label class="field-label" for="selectedPagesInput">Pages</label>
+                  <input id="selectedPagesInput" class="input" type="text" placeholder="e.g. 3, 5, 10-12, 18" />
+                  <label class="field-label" for="selectedPagesLabel">Label (optional)</label>
+                  <input id="selectedPagesLabel" class="input" type="text" placeholder="e.g. Excluded exercises" />
+                </div>
+
+                <!-- Region Draw -->
+                <div id="modeRegion" class="mode-group hidden">
+                  <p class="helper-text">
+                    Drag a box directly on page <strong id="regionPageNum">1</strong> in the preview.
+                  </p>
+                  <div id="regionCoordsDisplay" class="region-status">No area selected yet — drag on preview.</div>
+                  <label class="field-label" for="regionLabel">Label (optional)</label>
+                  <input id="regionLabel" class="input" type="text" placeholder="e.g. Question 4" />
+                </div>
+
+                <details class="more-options">
+                  <summary>Line style &amp; thickness</summary>
+                  <div class="more-options-body">
+                    <div id="markStyleWrapper">
+                      <label class="field-label">Mark style</label>
+                      <div class="style-picker" role="radiogroup" aria-label="Mark style">
+                        <label class="style-option">
+                          <input type="radio" name="markStyle" value="cross" checked />
+                          <span>Cross (X)</span>
+                        </label>
+                        <label class="style-option">
+                          <input type="radio" name="markStyle" value="strike" />
+                          <span>Line Cut</span>
+                        </label>
+                        <label class="style-option">
+                          <input type="radio" name="markStyle" value="box" />
+                          <span>Box</span>
+                        </label>
+                        <label class="style-option">
+                          <input type="radio" name="markStyle" value="box_cross" />
+                          <span>Box + Cross</span>
+                        </label>
+                        <label class="style-option">
+                          <input type="radio" name="markStyle" value="highlight" />
+                          <span>Highlight</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="two-col sliders-row">
+                      <div>
+                        <label class="field-label" for="opacitySlider">
+                          Opacity: <span id="opacityVal">35%</span>
+                        </label>
+                        <input id="opacitySlider" type="range" min="15" max="85" value="35" />
+                      </div>
+                      <div>
+                        <label class="field-label" for="thicknessSlider">
+                          Thickness: <span id="thicknessVal">2.5 pt</span>
+                        </label>
+                        <input id="thicknessSlider" type="range" min="1" max="7" step="0.5" value="2.5" />
+                      </div>
+                    </div>
+                  </div>
+                </details>
+
+                <button id="addRuleBtn" class="btn btn-primary btn-full btn-spaced" type="submit">
+                  + Add Mark to Book
+                </button>
+              </fieldset>
+            </form>
           </div>
 
-          <ul id="rulesList" class="rules-list">
-            <li class="empty-state">No rules yet. Upload a syllabus file, paste rules, or add them manually.</li>
-          </ul>
+          <!-- Progress, Errors & Warnings -->
+          <div id="syllabusProgressWrap" class="progress-wrap hidden">
+            <div class="progress-bar-bg">
+              <div id="syllabusProgressBar" class="progress-bar-fill"></div>
+            </div>
+            <p id="syllabusProgressText" class="muted-small">Reading syllabus...</p>
+          </div>
+
+          <div id="ruleError" class="error-box hidden" role="alert"></div>
+          <div id="warningsBox" class="warning-box hidden" role="status">
+            <strong>Please note:</strong>
+            <ul id="warningsList"></ul>
+          </div>
+
+          <!-- Found Marks / Review List (hidden until rules are added) -->
+          <div class="rules-list-section hidden" id="rulesReviewSection">
+            <div class="rules-list-header">
+              <h3>Marked Items (<span id="rulesCount">0</span>)</h3>
+              <span id="markedPagesCount" class="muted-small">0 pages</span>
+            </div>
+
+            <div class="filter-pills" role="group" aria-label="Filter items">
+              <button class="filter-pill active" type="button" data-filter="all">
+                All (<span id="countAll">0</span>)
+              </button>
+              <button class="filter-pill" type="button" data-filter="confirmed">
+                Ready (<span id="countConfirmed">0</span>)
+              </button>
+              <button class="filter-pill" type="button" data-filter="needs_review">
+                Needs Check (<span id="countReview">0</span>)
+              </button>
+            </div>
+
+            <button id="approveAllBtn" class="btn btn-outline btn-sm btn-full hidden approve-all-btn" type="button">
+              ✓ Confirm All Located Items
+            </button>
+
+            <ul id="rulesList" class="rules-list"></ul>
+
+            <details class="more-options">
+              <summary>Backup / Import Rules (JSON)</summary>
+              <div class="more-options-body json-tools-row">
+                <a id="exportJsonLink" class="btn btn-outline btn-sm disabled-link" href="#" download>
+                  Save Rules (.json)
+                </a>
+                <button id="importJsonBtn" class="btn btn-outline btn-sm" type="button" disabled>
+                  Load Rules (.json)
+                </button>
+                <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
+              </div>
+            </details>
+          </div>
         </div>
       </section>
 
-      <!-- Step 3: Export Marked PDF & Report -->
-      <section class="card">
+      <!-- Step 3: Download Marked PDF -->
+      <section class="card card-locked" id="step3Card">
         <div class="step-header">
           <span class="step-badge">3</span>
-          <h2>Export Marked PDF &amp; Report</h2>
+          <h2>Download Marked PDF</h2>
         </div>
 
-        <label class="checkbox-row">
-          <input id="includeReviewToggle" type="checkbox" />
-          <span>
-            Also include <strong>"Needs Review"</strong> marks (amber). Leave unchecked to export only confirmed marks.
-          </span>
-        </label>
+        <p id="step3LockedHint" class="locked-hint">
+          Add your syllabus in Step 2 to create the marked PDF.
+        </p>
 
-        <label class="checkbox-row">
-          <input id="flattenToggle" type="checkbox" />
-          <span>
-            <strong>Flatten marks into page</strong> (locked copy — cannot be moved in a PDF viewer).
-            Leave unchecked for editable PDF annotations (recommended).
-          </span>
-        </label>
-
-        <div class="export-actions-stack">
+        <div id="step3Body" class="hidden">
           <button id="exportBtn" class="btn btn-success btn-full" type="button" disabled>
-            Create Marked PDF Copy
+            Create Marked PDF
           </button>
-          <a id="downloadReportTopBtn" class="btn btn-outline btn-full disabled-link" href="#" download>
-            Download Verification Report (HTML)
-          </a>
-        </div>
 
-        <div id="exportProgressWrap" class="progress-wrap hidden">
-          <div class="progress-bar-bg">
-            <div id="exportProgressBar" class="progress-bar-fill"></div>
-          </div>
-          <p id="exportProgressText" class="muted-small">Preparing...</p>
-        </div>
+          <details class="more-options">
+            <summary>Export options &amp; report</summary>
+            <div class="more-options-body">
+              <label class="checkbox-row">
+                <input id="includeReviewToggle" type="checkbox" />
+                <span>Include <strong>Needs Check</strong> items (marked in amber)</span>
+              </label>
 
-        <div id="exportResultBox" class="export-result hidden">
-          <p class="success-title" id="exportSummaryText">Marked PDF ready!</p>
-          <p class="verified-text" id="originalVerifiedText"></p>
-          <div class="export-downloads">
-            <a id="downloadMarkedBtn" class="btn btn-primary btn-full" href="#" download>
-              Download Marked PDF
-            </a>
-            <a id="downloadReportAfterExport" class="btn btn-secondary btn-full" href="#" download>
-              Download Report (HTML)
-            </a>
-            <a id="downloadOriginalAfterExport" class="btn btn-outline btn-full" href="#" download>
-              Download Untouched Original
-            </a>
-          </div>
-          <details class="mark-log-details">
-            <summary>View Mark Audit Log (<span id="markLogCount">0</span> marks)</summary>
-            <ul id="markLogList" class="mark-log-list"></ul>
+              <label class="checkbox-row">
+                <input id="flattenToggle" type="checkbox" />
+                <span><strong>Lock marks onto page</strong> (cannot be moved later)</span>
+              </label>
+
+              <a id="downloadReportTopBtn" class="btn btn-outline btn-sm btn-full disabled-link" href="#" download>
+                Download Summary Report (HTML)
+              </a>
+            </div>
           </details>
-        </div>
 
-        <div id="exportError" class="error-box hidden" role="alert"></div>
+          <div id="exportProgressWrap" class="progress-wrap hidden">
+            <div class="progress-bar-bg">
+              <div id="exportProgressBar" class="progress-bar-fill"></div>
+            </div>
+            <p id="exportProgressText" class="muted-small">Preparing...</p>
+          </div>
+
+          <div id="exportResultBox" class="export-result hidden">
+            <p class="success-title" id="exportSummaryText">Marked PDF ready!</p>
+            <p class="verified-text" id="originalVerifiedText"></p>
+            <div class="export-downloads">
+              <a id="downloadMarkedBtn" class="btn btn-primary btn-full" href="#" download>
+                Download Marked PDF
+              </a>
+              <a id="downloadReportAfterExport" class="btn btn-secondary btn-full" href="#" download>
+                Download Summary Report
+              </a>
+              <a id="downloadOriginalAfterExport" class="btn btn-outline btn-full" href="#" download>
+                Download Original Copy
+              </a>
+            </div>
+            <details class="mark-log-details">
+              <summary>Mark audit log (<span id="markLogCount">0</span>)</summary>
+              <ul id="markLogList" class="mark-log-list"></ul>
+            </details>
+          </div>
+
+          <div id="exportError" class="error-box hidden" role="alert"></div>
+
+          <p class="safety-note">
+            Your original PDF is never modified. Always double-check marks against your official syllabus.
+          </p>
+        </div>
       </section>
     </aside>
 
     <!-- Right panel: Interactive Page Preview -->
     <section class="viewer-panel">
-      <div class="viewer-toolbar">
+      <div id="viewerToolbar" class="viewer-toolbar hidden">
         <div class="nav-group">
           <button id="prevPageBtn" class="btn btn-outline btn-sm" type="button" disabled>← Prev</button>
           <div class="page-jump">
@@ -381,18 +453,27 @@
       </div>
 
       <div id="markedJumpBar" class="marked-jump-bar hidden">
-        <span class="muted-small">Jump to marked page:</span>
+        <div class="marked-nav-btns">
+          <button id="prevMarkedBtn" class="btn btn-outline btn-sm" type="button">← Prev Marked</button>
+          <button id="nextMarkedBtn" class="btn btn-outline btn-sm" type="button">Next Marked →</button>
+        </div>
         <div id="markedPageChips" class="chip-row"></div>
       </div>
 
       <div class="canvas-viewport" id="canvasViewport">
         <div id="emptyViewer" class="empty-viewer">
-          <div class="empty-viewer-icon" aria-hidden="true">📘</div>
-          <h3>Upload a textbook PDF to start</h3>
-          <p>
-            Works with scanned image PDFs (like Punjab / PECTAA textbooks) and digital PDFs.
-            Then upload your Smart Syllabus PDF/photo or type excluded topics to mark them automatically.
-          </p>
+          <div class="welcome-card">
+            <div class="empty-viewer-icon" aria-hidden="true">📘</div>
+            <h3>Cross out excluded syllabus in 3 easy steps</h3>
+            <p class="welcome-sub">
+              Works with scanned PECTAA / Punjab textbooks and CamScanner Smart Syllabi.
+            </p>
+            <ol class="welcome-steps">
+              <li><strong>Open your textbook PDF</strong> — upload from device or paste a Google Drive link.</li>
+              <li><strong>Add your Smart Syllabus</strong> — upload PDF/photo or paste a link to match topics &amp; questions automatically.</li>
+              <li><strong>Preview &amp; download</strong> — check the crossed-out pages and save your marked copy.</li>
+            </ol>
+          </div>
         </div>
 
         <div id="pageStage" class="page-stage hidden">

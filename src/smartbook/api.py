@@ -12,6 +12,8 @@ from typing import Callable, Literal
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+import httpx
+import pymupdf
 from pydantic import BaseModel, Field
 
 from .locator import BookIndex, build_index, locate_rules
@@ -20,12 +22,22 @@ from .models import MarkStyle, Region, Rule, RuleAction, RuleConfidence, RuleSco
 from .ocr import extract_pdf_lines
 from .page_parser import format_page_list, parse_page_selection
 from .report import build_report, render_report_html
+from .remote_fetch import download_remote_file, format_transfer_progress, normalize_remote_url
 from .sample_pdf import create_sample_scanned_pdf
 from .storage import (
     DEFAULT_STORAGE_ROOT,
+    SavedBookRecord,
     StoredBook,
     build_export_path,
+    delete_saved_book,
+    discover_legacy_books,
     file_sha256,
+    find_saved_book_by_url,
+    get_cached_remote_file,
+    list_saved_books,
+    open_saved_book,
+    save_book_to_library,
+    save_cached_remote_file,
     save_uploaded_pdf,
 )
 from .syllabus_ingest import ingest_syllabus_file
@@ -65,6 +77,19 @@ class SyllabusJob:
     confirmed_count: int = 0
     needs_review_count: int = 0
     detected_format: str = ""
+    error: str | None = None
+
+
+@dataclass
+class BookDownloadJob:
+    """Tracks live progress of downloading and opening a remote textbook PDF."""
+
+    job_id: str
+    status: Literal["running", "done", "error"] = "running"
+    downloaded_bytes: int = 0
+    total_bytes: int | None = None
+    message: str = "Connecting to link..."
+    book: dict | None = None
     error: str | None = None
 
 
@@ -123,6 +148,15 @@ class TextSyllabusRequest(BaseModel):
     action: RuleAction = "exclude"
 
 
+class UrlBookRequest(BaseModel):
+    url: str
+
+
+class UrlSyllabusRequest(BaseModel):
+    url: str
+    action: RuleAction = "exclude"
+
+
 class ExportRequest(BaseModel):
     flatten: bool = False
     include_needs_review: bool = False
@@ -149,11 +183,29 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
     """Build and configure the FastAPI application."""
     app = FastAPI(title="SmartBook v2", version="0.3.0")
     sessions: dict[str, BookSession] = {}
+    book_downloads: dict[str, BookDownloadJob] = {}
     sessions_lock = threading.Lock()
     index_locks: dict[str, threading.Lock] = {}
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    def _inspect_pdf_path(path: Path) -> tuple[int, bool]:
+        info = get_pdf_info(path)
+        return info.page_count, info.has_text_layer
+
+    discover_legacy_books(storage_root, _inspect_pdf_path)
+
+    def _serialize_saved_book(rec: SavedBookRecord) -> dict:
+        return {
+            "book_id": rec.book_id,
+            "filename": rec.filename,
+            "page_count": rec.page_count,
+            "size_bytes": rec.size_bytes,
+            "has_text_layer": rec.has_text_layer,
+            "from_link": bool(rec.source_urls),
+            "last_used": rec.last_used,
+        }
 
     def _get_session(session_id: str) -> BookSession:
         with sessions_lock:
@@ -216,12 +268,58 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
             },
         }
 
-    def _register_book(pdf_bytes: bytes, filename: str) -> dict:
-        stored = save_uploaded_pdf(pdf_bytes, filename, storage_root=storage_root)
+    def _register_book(
+        pdf_bytes: bytes,
+        filename: str,
+        *,
+        persist_to_library: bool = True,
+        source_url: str | None = None,
+    ) -> dict:
+        if persist_to_library:
+            try:
+                with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+                    page_count = len(doc)
+                    if page_count == 0:
+                        raise ValueError("PDF has no pages.")
+                    has_text = any(
+                        bool(doc[i].get_text("text").strip()) for i in range(min(5, page_count))
+                    )
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Could not read PDF: {exc}") from exc
+
+            with sessions_lock:
+                stored, _ = save_book_to_library(
+                    pdf_bytes,
+                    filename,
+                    page_count=page_count,
+                    has_text_layer=has_text,
+                    storage_root=storage_root,
+                    source_url=source_url,
+                )
+        else:
+            stored = save_uploaded_pdf(pdf_bytes, filename, storage_root=storage_root)
+
         try:
             info = get_pdf_info(stored.original_path)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Could not read PDF: {exc}") from exc
+
+        session = BookSession(book=stored, info=info)
+        with sessions_lock:
+            sessions[stored.session_id] = session
+
+        return _session_summary_payload(session)
+
+    def _open_saved_book_session(book_id: str) -> dict:
+        with sessions_lock:
+            opened = open_saved_book(book_id, storage_root=storage_root)
+        if opened is None:
+            raise HTTPException(status_code=404, detail="Saved book was not found on disk.")
+        stored, _ = opened
+        try:
+            info = get_pdf_info(stored.original_path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read saved PDF: {exc}") from exc
 
         session = BookSession(book=stored, info=info)
         with sessions_lock:
@@ -266,13 +364,119 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         return _register_book(pdf_bytes, filename)
 
+    @app.post("/api/books/from-url")
+    def load_book_from_url(payload: UrlBookRequest) -> dict:
+        url = payload.url.strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Please enter a link to a PDF file.")
+        try:
+            canonical_url, _, _ = normalize_remote_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with sessions_lock:
+            cached_rec = find_saved_book_by_url(canonical_url, storage_root=storage_root)
+        if cached_rec is not None:
+            return _open_saved_book_session(cached_rec.book_id)
+
+        try:
+            remote = download_remote_file(url, expected="pdf", max_bytes=250 * 1024 * 1024)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Could not download PDF from link: {exc}") from exc
+        return _register_book(remote.content, remote.filename, source_url=canonical_url)
+
+    @app.post("/api/books/from-url/start")
+    def start_book_download_from_url(payload: UrlBookRequest) -> dict:
+        url = payload.url.strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Please enter a link to a PDF file.")
+        try:
+            canonical_url, _, _ = normalize_remote_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with sessions_lock:
+            cached_rec = find_saved_book_by_url(canonical_url, storage_root=storage_root)
+        if cached_rec is not None:
+            summary = _open_saved_book_session(cached_rec.book_id)
+            job_id = uuid.uuid4().hex[:10]
+            job = BookDownloadJob(
+                job_id=job_id,
+                status="done",
+                downloaded_bytes=cached_rec.size_bytes,
+                total_bytes=cached_rec.size_bytes,
+                message="Loaded from saved library!",
+                book=summary,
+            )
+            with sessions_lock:
+                book_downloads[job_id] = job
+            return {"job_id": job_id, "status": job.status}
+
+        job_id = uuid.uuid4().hex[:10]
+        job = BookDownloadJob(job_id=job_id)
+        with sessions_lock:
+            book_downloads[job_id] = job
+
+        def _worker() -> None:
+            try:
+                def _on_prog(done: int, total: int | None) -> None:
+                    job.downloaded_bytes = done
+                    job.total_bytes = total
+                    job.message = format_transfer_progress(done, total)
+
+                remote = download_remote_file(
+                    url, expected="pdf", max_bytes=250 * 1024 * 1024, progress=_on_prog
+                )
+                job.message = "Saving & opening PDF..."
+                job.book = _register_book(remote.content, remote.filename, source_url=canonical_url)
+                job.status = "done"
+            except Exception as exc:
+                job.error = str(exc)
+                job.status = "error"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id, "status": job.status}
+
+    @app.get("/api/books/downloads/{job_id}")
+    def get_book_download_status(job_id: str) -> dict:
+        with sessions_lock:
+            job = book_downloads.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Download job not found.")
+        return asdict(job)
+
+    @app.get("/api/books/saved")
+    def get_saved_books() -> dict:
+        with sessions_lock:
+            records = list_saved_books(storage_root=storage_root)
+        return {"books": [_serialize_saved_book(r) for r in records]}
+
+    @app.post("/api/books/saved/{book_id}/open")
+    def open_saved_book_endpoint(book_id: str) -> dict:
+        return _open_saved_book_session(book_id)
+
+    @app.delete("/api/books/saved/{book_id}")
+    def delete_saved_book_endpoint(book_id: str) -> dict:
+        with sessions_lock:
+            deleted = delete_saved_book(book_id, storage_root=storage_root)
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Saved book not found.")
+            records = list_saved_books(storage_root=storage_root)
+        return {"deleted": True, "books": [_serialize_saved_book(r) for r in records]}
+
     @app.post("/api/books/sample")
     def load_sample_book() -> dict:
         sample_dir = storage_root / "_samples"
         sample_path = sample_dir / "sample_scanned_textbook_25p.pdf"
         if not sample_path.exists():
             create_sample_scanned_pdf(sample_path, num_pages=25, include_rotated_page=False)
-        return _register_book(sample_path.read_bytes(), "sample_scanned_textbook_25p.pdf")
+        return _register_book(
+            sample_path.read_bytes(),
+            "sample_scanned_textbook_25p.pdf",
+            persist_to_library=False,
+        )
 
     @app.get("/api/books/{session_id}")
     def get_book_state(session_id: str) -> dict:
@@ -541,6 +745,30 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
         )
         job.status = "done"
 
+    def _ingest_syllabus_and_locate(
+        session: BookSession,
+        job: SyllabusJob,
+        filename: str,
+        raw_bytes: bytes,
+        action: RuleAction,
+    ) -> None:
+        def _on_syl_prog(done: int, total: int) -> None:
+            job.current = done
+            job.total = total
+            job.message = f"Reading syllabus page {done}/{total}..."
+
+        new_rules, warnings, detected_fmt = ingest_syllabus_file(
+            filename=filename,
+            raw_bytes=raw_bytes,
+            storage_root=storage_root,
+            default_action=action,
+            start_num=session.next_rule_num,
+            total_book_pages=session.info.page_count,
+            progress=_on_syl_prog,
+        )
+        job.detected_format = detected_fmt
+        _run_locating_pipeline(session, job, new_rules, warnings)
+
     @app.post("/api/books/{session_id}/syllabus/upload")
     async def upload_syllabus(
         session_id: str,
@@ -560,22 +788,65 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
 
         def _worker() -> None:
             try:
-                def _on_syl_prog(done: int, total: int) -> None:
-                    job.current = done
-                    job.total = total
-                    job.message = f"Reading syllabus page {done}/{total}..."
+                _ingest_syllabus_and_locate(session, job, filename, raw_bytes, action)
+            except Exception as exc:
+                job.error = str(exc)
+                job.status = "error"
 
-                new_rules, warnings, detected_fmt = ingest_syllabus_file(
-                    filename=filename,
-                    raw_bytes=raw_bytes,
-                    storage_root=storage_root,
-                    default_action=action,
-                    start_num=session.next_rule_num,
-                    total_book_pages=session.info.page_count,
-                    progress=_on_syl_prog,
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id, "status": job.status}
+
+    @app.post("/api/books/{session_id}/syllabus/from-url")
+    def load_syllabus_from_url(session_id: str, payload: UrlSyllabusRequest) -> dict:
+        session = _get_session(session_id)
+        url = payload.url.strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Please enter a link to a syllabus file.")
+        try:
+            canonical_url, _, _ = normalize_remote_url(url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        job_id = uuid.uuid4().hex[:10]
+        job = SyllabusJob(
+            job_id=job_id,
+            stage="downloading_syllabus",
+            message="Downloading syllabus from link...",
+        )
+        with sessions_lock:
+            session.jobs[job_id] = job
+
+        def _worker() -> None:
+            try:
+                with sessions_lock:
+                    cached = get_cached_remote_file(canonical_url, storage_root=storage_root)
+                if cached is not None:
+                    filename, raw_bytes, _ = cached
+                    job.stage = "reading_syllabus"
+                    job.message = f"Using saved {filename}..."
+                else:
+                    def _on_dl_prog(done: int, total: int | None) -> None:
+                        job.current = done
+                        job.total = total or 0
+                        job.message = format_transfer_progress(done, total)
+
+                    remote = download_remote_file(
+                        url, expected="syllabus", max_bytes=50 * 1024 * 1024, progress=_on_dl_prog
+                    )
+                    with sessions_lock:
+                        save_cached_remote_file(
+                            canonical_url,
+                            remote.filename,
+                            remote.content,
+                            remote.content_type,
+                            storage_root=storage_root,
+                        )
+                    filename, raw_bytes = remote.filename, remote.content
+                    job.stage = "reading_syllabus"
+                    job.message = f"Reading {filename}..."
+                _ingest_syllabus_and_locate(
+                    session, job, filename, raw_bytes, payload.action
                 )
-                job.detected_format = detected_fmt
-                _run_locating_pipeline(session, job, new_rules, warnings)
             except Exception as exc:
                 job.error = str(exc)
                 job.status = "error"

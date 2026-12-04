@@ -1,4 +1,4 @@
-// SmartBook v2 — Client (Manual, Typed, Photo/PDF Syllabus Upload, Review & Export)
+// SmartBook v2 — Clean Guided Workflow Client
 
 const state = {
   sessionId: null,
@@ -21,14 +21,38 @@ const state = {
 // DOM references
 const el = {
   installPwaBtn: document.getElementById("installPwaBtn"),
-  uploadDropzone: document.getElementById("uploadDropzone"),
-  pdfInput: document.getElementById("pdfInput"),
-  loadSampleBtn: document.getElementById("loadSampleBtn"),
+  stepInd1: document.getElementById("stepInd1"),
+  stepInd2: document.getElementById("stepInd2"),
+  stepInd3: document.getElementById("stepInd3"),
+
+  step1Card: document.getElementById("step1Card"),
+  step2Card: document.getElementById("step2Card"),
+  step3Card: document.getElementById("step3Card"),
+
   bookInfoBox: document.getElementById("bookInfoBox"),
   bookName: document.getElementById("bookName"),
   bookTypeBadge: document.getElementById("bookTypeBadge"),
   bookPages: document.getElementById("bookPages"),
   downloadOriginalLink: document.getElementById("downloadOriginalLink"),
+  changeBookBtn: document.getElementById("changeBookBtn"),
+  bookPickerBody: document.getElementById("bookPickerBody"),
+
+  uploadDropzone: document.getElementById("uploadDropzone"),
+  pdfInput: document.getElementById("pdfInput"),
+  bookUrlInput: document.getElementById("bookUrlInput"),
+  loadBookUrlBtn: document.getElementById("loadBookUrlBtn"),
+  bookDownloadProgressWrap: document.getElementById("bookDownloadProgressWrap"),
+  bookDownloadProgressBar: document.getElementById("bookDownloadProgressBar"),
+  bookDownloadProgressText: document.getElementById("bookDownloadProgressText"),
+  bookUrlError: document.getElementById("bookUrlError"),
+  savedBooksSection: document.getElementById("savedBooksSection"),
+  savedBooksList: document.getElementById("savedBooksList"),
+  loadSampleBtn: document.getElementById("loadSampleBtn"),
+
+  step2LockedHint: document.getElementById("step2LockedHint"),
+  step2Body: document.getElementById("step2Body"),
+  step3LockedHint: document.getElementById("step3LockedHint"),
+  step3Body: document.getElementById("step3Body"),
 
   tabButtons: document.querySelectorAll(".tab-btn"),
   tabUpload: document.getElementById("tabUpload"),
@@ -39,6 +63,8 @@ const el = {
   uploadSyllabusAction: document.getElementById("uploadSyllabusAction"),
   syllabusDropzone: document.getElementById("syllabusDropzone"),
   syllabusFileInput: document.getElementById("syllabusFileInput"),
+  syllabusUrlInput: document.getElementById("syllabusUrlInput"),
+  loadSyllabusUrlBtn: document.getElementById("loadSyllabusUrlBtn"),
 
   textSyllabusFieldset: document.getElementById("textSyllabusFieldset"),
   textSyllabusAction: document.getElementById("textSyllabusAction"),
@@ -79,6 +105,7 @@ const el = {
   warningsBox: document.getElementById("warningsBox"),
   warningsList: document.getElementById("warningsList"),
 
+  rulesReviewSection: document.getElementById("rulesReviewSection"),
   rulesCount: document.getElementById("rulesCount"),
   markedPagesCount: document.getElementById("markedPagesCount"),
   filterPills: document.querySelectorAll(".filter-pill"),
@@ -108,6 +135,7 @@ const el = {
   markLogList: document.getElementById("markLogList"),
   exportError: document.getElementById("exportError"),
 
+  viewerToolbar: document.getElementById("viewerToolbar"),
   prevPageBtn: document.getElementById("prevPageBtn"),
   nextPageBtn: document.getElementById("nextPageBtn"),
   pageJumpInput: document.getElementById("pageJumpInput"),
@@ -117,6 +145,8 @@ const el = {
   zoomInBtn: document.getElementById("zoomInBtn"),
   zoomText: document.getElementById("zoomText"),
   markedJumpBar: document.getElementById("markedJumpBar"),
+  prevMarkedBtn: document.getElementById("prevMarkedBtn"),
+  nextMarkedBtn: document.getElementById("nextMarkedBtn"),
   markedPageChips: document.getElementById("markedPageChips"),
   emptyViewer: document.getElementById("emptyViewer"),
   pageStage: document.getElementById("pageStage"),
@@ -135,10 +165,10 @@ if ("serviceWorker" in navigator) {
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   state.deferredInstallPrompt = event;
-  el.installPwaBtn.classList.remove("hidden");
+  el.installPwaBtn?.classList.remove("hidden");
 });
 
-el.installPwaBtn.addEventListener("click", async () => {
+el.installPwaBtn?.addEventListener("click", async () => {
   if (!state.deferredInstallPrompt) return;
   state.deferredInstallPrompt.prompt();
   await state.deferredInstallPrompt.userChoice;
@@ -148,6 +178,7 @@ el.installPwaBtn.addEventListener("click", async () => {
 
 // --- Helpers ---
 function showError(targetEl, message) {
+  if (!targetEl) return;
   if (!message) {
     targetEl.classList.add("hidden");
     targetEl.textContent = "";
@@ -155,6 +186,17 @@ function showError(targetEl, message) {
     targetEl.textContent = message;
     targetEl.classList.remove("hidden");
   }
+}
+
+function friendlyErrorMessage(err, fallback) {
+  const msg = err?.message ? String(err.message) : "";
+  if (
+    err instanceof TypeError ||
+    /failed to fetch|networkerror|load failed|network request failed/i.test(msg)
+  ) {
+    return "Could not reach the SmartBook server. Make sure SmartBook is running, then try again.";
+  }
+  return msg || fallback;
 }
 
 function escapeHtml(str) {
@@ -172,8 +214,43 @@ function getSelectedMarkStyle() {
 
 function clearPendingRegion() {
   state.pendingRegion = null;
-  el.regionSelectionBox.classList.add("hidden");
-  el.regionCoordsDisplay.textContent = "No area drawn yet — drag on the page preview.";
+  el.regionSelectionBox?.classList.add("hidden");
+  if (el.regionCoordsDisplay) {
+    el.regionCoordsDisplay.textContent = "No area selected yet — drag on preview.";
+  }
+}
+
+function updateFlowUI() {
+  const hasBook = Boolean(state.sessionId);
+  const hasRules = state.rules.length > 0;
+
+  // Top progress stepper
+  if (el.stepInd1) {
+    el.stepInd1.className = `step-pill ${hasBook ? "done" : "active"}`;
+  }
+  if (el.stepInd2) {
+    el.stepInd2.className = `step-pill ${hasRules ? "done" : hasBook ? "active" : ""}`.trim();
+  }
+  if (el.stepInd3) {
+    el.stepInd3.className = `step-pill ${hasRules ? "active" : ""}`.trim();
+  }
+
+  // Step 2 unlock
+  el.step2Card?.classList.toggle("card-locked", !hasBook);
+  el.step2LockedHint?.classList.toggle("hidden", hasBook);
+  el.step2Body?.classList.toggle("hidden", !hasBook);
+
+  // Rules list section
+  el.rulesReviewSection?.classList.toggle("hidden", !hasRules);
+
+  // Step 3 unlock
+  const step3Ready = hasBook && hasRules;
+  el.step3Card?.classList.toggle("card-locked", !step3Ready);
+  el.step3LockedHint?.classList.toggle("hidden", step3Ready);
+  el.step3Body?.classList.toggle("hidden", !step3Ready);
+
+  // Viewer toolbar
+  el.viewerToolbar?.classList.toggle("hidden", !hasBook);
 }
 
 function switchTab(tabName) {
@@ -222,6 +299,7 @@ function applySessionState(data) {
     needs_review: state.rules.filter((r) => r.confidence === "needs_review").length,
     unlocated: state.rules.filter((r) => !r.matched_pages?.length && !r.matched_regions?.length).length,
   };
+  updateFlowUI();
   renderWarnings();
   renderRulesList();
   updateViewerControls();
@@ -242,7 +320,7 @@ function renderWarnings() {
   el.warningsBox.classList.remove("hidden");
 }
 
-// --- Book Upload & Sample Loading ---
+// --- Book Upload, URL Import & Sample Loading ---
 async function handleBookLoaded(data) {
   state.sessionId = data.session_id;
   state.filename = data.filename;
@@ -251,10 +329,12 @@ async function handleBookLoaded(data) {
   clearPendingRegion();
 
   el.bookName.textContent = data.filename;
-  el.bookTypeBadge.textContent = data.has_text_layer ? "Digital / Hybrid PDF" : "Scanned Image PDF";
+  el.bookTypeBadge.textContent = data.has_text_layer ? "Digital PDF" : "Scanned PDF";
   el.bookPages.textContent = `${data.page_count} page${data.page_count === 1 ? "" : "s"}`;
   el.downloadOriginalLink.href = `/api/books/${state.sessionId}/original`;
   el.bookInfoBox.classList.remove("hidden");
+  el.bookPickerBody?.classList.add("hidden");
+  if (el.changeBookBtn) el.changeBookBtn.textContent = "Change";
 
   const maxPage = String(data.page_count);
   [el.rangeStart, el.rangeEnd, el.chapterStart, el.chapterEnd, el.pageJumpInput].forEach((inp) => {
@@ -280,16 +360,107 @@ async function handleBookLoaded(data) {
   el.emptyViewer.classList.add("hidden");
   el.pageStage.classList.remove("hidden");
   el.exportResultBox.classList.add("hidden");
+  showError(el.bookUrlError, "");
   showError(el.ruleError, "");
   showError(el.exportError, "");
 
   updateModeVisibility();
   applySessionState(data);
+  loadSavedBooks();
   await loadPagePreview(1);
 }
 
+function formatSavedSize(bytes) {
+  if (!bytes || bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round((bytes || 0) / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderSavedBooksList(books) {
+  if (!el.savedBooksSection || !el.savedBooksList) return;
+  if (!books || books.length === 0) {
+    el.savedBooksSection.classList.add("hidden");
+    el.savedBooksList.innerHTML = "";
+    return;
+  }
+  el.savedBooksList.innerHTML = "";
+  books.forEach((b) => {
+    const li = document.createElement("li");
+    li.className = "saved-book-item";
+    const linkBadge = b.from_link ? `<span class="saved-book-badge">Saved link</span>` : "";
+    li.innerHTML = `
+      <button type="button" class="saved-book-open" title="Open ${escapeHtml(b.filename)}">
+        <span class="saved-book-name">${escapeHtml(b.filename)}</span>
+        <span class="saved-book-meta">
+          <span>${b.page_count}p · ${formatSavedSize(b.size_bytes)}</span>
+          ${linkBadge}
+        </span>
+      </button>
+      <button type="button" class="icon-btn icon-btn-danger" title="Remove saved copy">✕</button>
+    `;
+    const openBtn = li.querySelector(".saved-book-open");
+    const delBtn = li.querySelector(".icon-btn-danger");
+
+    openBtn.addEventListener("click", async () => {
+      showError(el.bookUrlError, "");
+      openBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/books/saved/${encodeURIComponent(b.book_id)}/open`, {
+          method: "POST",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not open saved book.");
+        await handleBookLoaded(data);
+      } catch (err) {
+        showError(el.bookUrlError, friendlyErrorMessage(err, "Could not open saved book."));
+      } finally {
+        openBtn.disabled = false;
+      }
+    });
+
+    delBtn.addEventListener("click", async () => {
+      delBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/books/saved/${encodeURIComponent(b.book_id)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not remove saved book.");
+        renderSavedBooksList(data.books || []);
+      } catch (err) {
+        showError(el.bookUrlError, friendlyErrorMessage(err, "Could not remove saved book."));
+      } finally {
+        delBtn.disabled = false;
+      }
+    });
+
+    el.savedBooksList.appendChild(li);
+  });
+  el.savedBooksSection.classList.remove("hidden");
+}
+
+async function loadSavedBooks() {
+  if (!el.savedBooksSection || !el.savedBooksList) return;
+  try {
+    const res = await fetch("/api/books/saved");
+    if (!res.ok) return;
+    const data = await res.json();
+    renderSavedBooksList(data.books || []);
+  } catch {
+    // Ignore background library list failures when server is still starting.
+  }
+}
+
+el.changeBookBtn?.addEventListener("click", () => {
+  if (!el.bookPickerBody) return;
+  const nowHidden = el.bookPickerBody.classList.toggle("hidden");
+  el.changeBookBtn.textContent = nowHidden ? "Change" : "Close";
+});
+
 async function uploadPdfFile(file) {
   if (!file) return;
+  showError(el.bookUrlError, "");
   showError(el.ruleError, "");
   const formData = new FormData();
   formData.append("file", file);
@@ -301,7 +472,7 @@ async function uploadPdfFile(file) {
     if (!res.ok) throw new Error(data.detail || "Failed to upload PDF.");
     await handleBookLoaded(data);
   } catch (err) {
-    alert(err.message || "Could not upload PDF.");
+    showError(el.bookUrlError, friendlyErrorMessage(err, "Could not upload PDF."));
   } finally {
     el.loadSampleBtn.disabled = false;
     el.pdfInput.value = "";
@@ -337,22 +508,95 @@ wireDropzone(el.uploadDropzone, uploadPdfFile);
 wireDropzone(el.syllabusDropzone, uploadSyllabusFile);
 
 el.loadSampleBtn.addEventListener("click", async () => {
+  showError(el.bookUrlError, "");
   el.loadSampleBtn.disabled = true;
-  el.loadSampleBtn.textContent = "Generating sample scanned book...";
+  el.loadSampleBtn.textContent = "Opening sample book...";
   try {
     const res = await fetch("/api/books/sample", { method: "POST" });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Failed to load sample book.");
     await handleBookLoaded(data);
   } catch (err) {
-    alert(err.message);
+    showError(el.bookUrlError, friendlyErrorMessage(err, "Could not load sample book."));
   } finally {
     el.loadSampleBtn.disabled = false;
-    el.loadSampleBtn.textContent = "Load 25-Page Sample Scanned Book";
+    el.loadSampleBtn.textContent = "Try with a 25-page sample book";
   }
 });
 
-// --- Syllabus Upload & Typed Text Polling ---
+async function loadBookFromUrl() {
+  const url = el.bookUrlInput.value.trim();
+  if (!url) {
+    showError(el.bookUrlError, "Paste a Google Drive or direct PDF link first.");
+    return;
+  }
+  showError(el.bookUrlError, "");
+  el.loadBookUrlBtn.disabled = true;
+  el.bookUrlInput.disabled = true;
+  el.loadSampleBtn.disabled = true;
+  el.loadBookUrlBtn.textContent = "Loading...";
+  el.bookDownloadProgressWrap.classList.remove("hidden");
+  el.bookDownloadProgressBar.classList.add("indeterminate");
+  el.bookDownloadProgressBar.style.width = "";
+  el.bookDownloadProgressText.textContent = "Connecting to link...";
+
+  try {
+    const startRes = await fetch("/api/books/from-url/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.detail || "Could not load PDF from that link.");
+
+    while (true) {
+      const statusRes = await fetch(`/api/books/downloads/${encodeURIComponent(startData.job_id)}`);
+      const jobData = await statusRes.json();
+      if (!statusRes.ok) throw new Error(jobData.detail || "Download failed.");
+
+      if (jobData.total_bytes && jobData.total_bytes > 0) {
+        const pct = Math.round((jobData.downloaded_bytes / jobData.total_bytes) * 100);
+        el.bookDownloadProgressBar.classList.remove("indeterminate");
+        el.bookDownloadProgressBar.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+      } else {
+        el.bookDownloadProgressBar.classList.add("indeterminate");
+      }
+      el.bookDownloadProgressText.textContent = jobData.message || "Downloading...";
+
+      if (jobData.status === "done") {
+        el.bookDownloadProgressBar.classList.remove("indeterminate");
+        el.bookDownloadProgressBar.style.width = "100%";
+        el.bookDownloadProgressText.textContent = "Opening PDF...";
+        await handleBookLoaded(jobData.book);
+        el.bookUrlInput.value = "";
+        break;
+      }
+      if (jobData.status === "error") {
+        throw new Error(jobData.error || "Could not load PDF from that link.");
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  } catch (err) {
+    showError(el.bookUrlError, friendlyErrorMessage(err, "Could not load PDF from that link."));
+  } finally {
+    el.bookDownloadProgressWrap.classList.add("hidden");
+    el.bookDownloadProgressBar.classList.remove("indeterminate");
+    el.loadBookUrlBtn.disabled = false;
+    el.bookUrlInput.disabled = false;
+    el.loadSampleBtn.disabled = false;
+    el.loadBookUrlBtn.textContent = "Load";
+  }
+}
+
+el.loadBookUrlBtn.addEventListener("click", loadBookFromUrl);
+el.bookUrlInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loadBookFromUrl();
+  }
+});
+
+// --- Syllabus Upload, URL & Typed Text Polling ---
 async function pollSyllabusJob(jobId) {
   el.syllabusProgressWrap.classList.remove("hidden");
   el.syllabusProgressBar.style.width = "6%";
@@ -363,11 +607,18 @@ async function pollSyllabusJob(jobId) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Job failed.");
 
-    const pct = data.total ? Math.round((data.current / data.total) * 100) : 15;
-    el.syllabusProgressBar.style.width = `${Math.max(8, pct)}%`;
+    if (data.total && data.total > 0) {
+      const pct = Math.round((data.current / data.total) * 100);
+      el.syllabusProgressBar.classList.remove("indeterminate");
+      el.syllabusProgressBar.style.width = `${Math.max(8, Math.min(100, pct))}%`;
+    } else {
+      el.syllabusProgressBar.classList.add("indeterminate");
+      el.syllabusProgressBar.style.width = "";
+    }
     el.syllabusProgressText.textContent = data.message || "Working...";
 
     if (data.status === "done") {
+      el.syllabusProgressBar.classList.remove("indeterminate");
       el.syllabusProgressWrap.classList.add("hidden");
       applySessionState(data);
       const firstMarked = data.marked_pages?.[0];
@@ -375,6 +626,7 @@ async function pollSyllabusJob(jobId) {
       return;
     }
     if (data.status === "error") {
+      el.syllabusProgressBar.classList.remove("indeterminate");
       throw new Error(data.error || "Could not process syllabus.");
     }
     await new Promise((r) => setTimeout(r, 350));
@@ -398,7 +650,7 @@ async function uploadSyllabusFile(file) {
     await pollSyllabusJob(data.job_id);
   } catch (err) {
     el.syllabusProgressWrap.classList.add("hidden");
-    showError(el.ruleError, err.message);
+    showError(el.ruleError, friendlyErrorMessage(err, "Syllabus upload failed."));
   } finally {
     el.uploadSyllabusFieldset.disabled = false;
     el.syllabusFileInput.value = "";
@@ -408,6 +660,46 @@ async function uploadSyllabusFile(file) {
 el.syllabusFileInput.addEventListener("change", (e) => {
   if (e.target.files && e.target.files[0]) {
     uploadSyllabusFile(e.target.files[0]);
+  }
+});
+
+async function loadSyllabusFromUrl() {
+  if (!state.sessionId) return;
+  const url = el.syllabusUrlInput.value.trim();
+  if (!url) {
+    showError(el.ruleError, "Paste a Google Drive or syllabus file link first.");
+    return;
+  }
+  showError(el.ruleError, "");
+  el.uploadSyllabusFieldset.disabled = true;
+  el.loadSyllabusUrlBtn.textContent = "Fetching...";
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/syllabus/from-url`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url,
+        action: el.uploadSyllabusAction.value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not load syllabus from that link.");
+    await pollSyllabusJob(data.job_id);
+    el.syllabusUrlInput.value = "";
+  } catch (err) {
+    el.syllabusProgressWrap.classList.add("hidden");
+    showError(el.ruleError, friendlyErrorMessage(err, "Could not fetch syllabus from link."));
+  } finally {
+    el.uploadSyllabusFieldset.disabled = false;
+    el.loadSyllabusUrlBtn.textContent = "Fetch";
+  }
+}
+
+el.loadSyllabusUrlBtn.addEventListener("click", loadSyllabusFromUrl);
+el.syllabusUrlInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loadSyllabusFromUrl();
   }
 });
 
@@ -440,13 +732,13 @@ el.parseTextBtn.addEventListener("click", async () => {
     }
   } catch (err) {
     el.syllabusProgressWrap.classList.add("hidden");
-    showError(el.ruleError, err.message);
+    showError(el.ruleError, friendlyErrorMessage(err, "Syllabus upload failed."));
   } finally {
     el.textSyllabusFieldset.disabled = false;
   }
 });
 
-// --- Page Preview Rendering ---
+// --- Page Preview Rendering & Marked Page Navigation ---
 function updateViewerControls() {
   el.pageJumpInput.value = String(state.currentPage);
   el.regionPageNum.textContent = String(state.currentPage);
@@ -462,8 +754,15 @@ function updateViewerControls() {
 
   if (state.markedPages.length > 0) {
     el.markedJumpBar.classList.remove("hidden");
+    if (el.prevMarkedBtn) {
+      el.prevMarkedBtn.disabled = !state.markedPages.some((p) => p < state.currentPage);
+    }
+    if (el.nextMarkedBtn) {
+      el.nextMarkedBtn.disabled = !state.markedPages.some((p) => p > state.currentPage);
+    }
+
     el.markedPageChips.innerHTML = "";
-    const maxChips = 24;
+    const maxChips = 12;
     const slice = state.markedPages.slice(0, maxChips);
     slice.forEach((p) => {
       const chip = document.createElement("button");
@@ -483,6 +782,16 @@ function updateViewerControls() {
     el.markedJumpBar.classList.add("hidden");
   }
 }
+
+el.prevMarkedBtn?.addEventListener("click", () => {
+  const prev = [...state.markedPages].reverse().find((p) => p < state.currentPage);
+  if (prev) loadPagePreview(prev);
+});
+
+el.nextMarkedBtn?.addEventListener("click", () => {
+  const nxt = state.markedPages.find((p) => p > state.currentPage);
+  if (nxt) loadPagePreview(nxt);
+});
 
 async function loadPagePreview(pageNumber) {
   if (!state.sessionId) return;
@@ -625,7 +934,7 @@ function renderRulesList() {
   el.countAll.textContent = String(total);
   el.countConfirmed.textContent = String(confirmed);
   el.countReview.textContent = String(review);
-  el.markedPagesCount.textContent = `${state.markedPages.length} page${state.markedPages.length === 1 ? "" : "s"} marked`;
+  el.markedPagesCount.textContent = `${state.markedPages.length} page${state.markedPages.length === 1 ? "" : "s"}`;
 
   const hasApprovableReview = state.rules.some(
     (r) => r.confidence === "needs_review" && (r.matched_pages?.length || r.matched_regions?.length)
@@ -650,10 +959,7 @@ function renderRulesList() {
   });
 
   if (filtered.length === 0) {
-    el.rulesList.innerHTML =
-      total === 0
-        ? `<li class="empty-state">No rules yet. Upload a syllabus file, paste rules, or add them manually.</li>`
-        : `<li class="empty-state">No rules match the selected filter.</li>`;
+    el.rulesList.innerHTML = `<li class="empty-state">No items match this filter.</li>`;
     return;
   }
 
@@ -665,9 +971,9 @@ function renderRulesList() {
     const isLocated = Boolean(rule.matched_pages?.length || rule.matched_regions?.length);
     const firstPage = rule.matched_pages?.[0] || rule.matched_regions?.[0]?.page || null;
     const confBadgeClass = rule.confidence === "confirmed" ? "badge-confirmed" : "badge-review";
-    const confLabel = rule.confidence === "confirmed" ? "Confirmed" : (isLocated ? "Needs Review" : "Unlocated");
-    const actionBadgeClass = rule.action === "include" ? "badge-include" : "badge-exclude";
-    const actionLabel = rule.action === "include" ? "Include" : "Exclude";
+    const confLabel = rule.confidence === "confirmed" ? "Ready" : isLocated ? "Needs Check" : "Not Found";
+    const includeBadge =
+      rule.action === "include" ? `<span class="badge badge-include">Include</span>` : "";
 
     const approveBtnHtml =
       rule.confidence === "needs_review" && isLocated
@@ -676,25 +982,26 @@ function renderRulesList() {
     const viewBtnHtml = firstPage
       ? `<button type="button" class="icon-btn" data-act="view" title="Jump to page ${firstPage}">View</button>`
       : "";
+    const noteHtml =
+      rule.confidence !== "confirmed" && rule.note
+        ? `<div class="rule-item-note">${escapeHtml(rule.note)}</div>`
+        : "";
 
     li.innerHTML = `
-      <div style="min-width:0;flex:1;">
+      <div class="rule-item-main">
         <div class="rule-badges">
           <span class="badge ${confBadgeClass}">${confLabel}</span>
-          <span class="badge ${actionBadgeClass}">${actionLabel}</span>
+          ${includeBadge}
+          <span class="rule-pages-pill">p. ${escapeHtml(rule.pages_summary || "—")}</span>
         </div>
-        <div class="rule-item-title">${escapeHtml(rule.id)} · ${escapeHtml(rule.target)}</div>
-        <div class="rule-item-meta">
-          Scope: ${escapeHtml(rule.scope)} · Pages: ${escapeHtml(rule.pages_summary)}
-        </div>
-        ${rule.note ? `<div class="rule-item-note">${escapeHtml(rule.note)}</div>` : ""}
-        ${rule.source_text ? `<div class="rule-item-source">${escapeHtml(rule.source_text)}</div>` : ""}
+        <div class="rule-item-title">${escapeHtml(rule.target)}</div>
+        ${noteHtml}
       </div>
-      <div class="rule-item-actions" style="flex-direction:column;align-items:flex-end;">
-        <div style="display:flex;gap:4px;">
+      <div class="rule-item-actions">
+        <div class="rule-action-btns">
           ${approveBtnHtml}
           ${viewBtnHtml}
-          <button type="button" class="icon-btn icon-btn-danger" data-act="delete" title="Delete rule">✕</button>
+          <button type="button" class="icon-btn icon-btn-danger" data-act="delete" title="Remove">✕</button>
         </div>
         <select class="rule-style-select" title="Mark style">
           <option value="cross" ${rule.mark_style === "cross" ? "selected" : ""}>Cross</option>
@@ -900,7 +1207,7 @@ el.exportBtn.addEventListener("click", async () => {
         el.exportSummaryText.textContent =
           `Ready! ${statusData.total_marks} mark(s) on pages ${statusData.marked_pages_summary} (${modeText}).`;
         el.originalVerifiedText.textContent = statusData.original_verified
-          ? "✓ Verified: Original PDF SHA-256 checksum is unchanged."
+          ? "✓ Verified: Original PDF is unchanged."
           : "Warning: Could not verify original checksum.";
         el.downloadMarkedBtn.href = statusData.download_url;
         el.downloadReportAfterExport.href = statusData.report_download_url;
@@ -924,8 +1231,12 @@ el.exportBtn.addEventListener("click", async () => {
     }
   } catch (err) {
     el.exportProgressWrap.classList.add("hidden");
-    showError(el.exportError, err.message);
+    showError(el.exportError, friendlyErrorMessage(err, "Export failed."));
   } finally {
     renderRulesList();
   }
 });
+
+// Initialize clean flow state and load saved library on startup
+updateFlowUI();
+loadSavedBooks();
