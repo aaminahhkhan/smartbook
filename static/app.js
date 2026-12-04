@@ -1,0 +1,931 @@
+// SmartBook v2 — Client (Manual, Typed, Photo/PDF Syllabus Upload, Review & Export)
+
+const state = {
+  sessionId: null,
+  filename: "",
+  pageCount: 0,
+  currentPage: 1,
+  zoom: 1.35,
+  rules: [],
+  markedPages: [],
+  warnings: [],
+  counts: { total: 0, confirmed: 0, needs_review: 0, unlocated: 0 },
+  ruleFilter: "all",
+  activeTab: "upload",
+  pendingRegion: null, // { page, x0, y0, x1, y1 }
+  isDrawing: false,
+  drawStart: null,
+  deferredInstallPrompt: null,
+};
+
+// DOM references
+const el = {
+  installPwaBtn: document.getElementById("installPwaBtn"),
+  uploadDropzone: document.getElementById("uploadDropzone"),
+  pdfInput: document.getElementById("pdfInput"),
+  loadSampleBtn: document.getElementById("loadSampleBtn"),
+  bookInfoBox: document.getElementById("bookInfoBox"),
+  bookName: document.getElementById("bookName"),
+  bookTypeBadge: document.getElementById("bookTypeBadge"),
+  bookPages: document.getElementById("bookPages"),
+  downloadOriginalLink: document.getElementById("downloadOriginalLink"),
+
+  tabButtons: document.querySelectorAll(".tab-btn"),
+  tabUpload: document.getElementById("tabUpload"),
+  tabText: document.getElementById("tabText"),
+  tabManual: document.getElementById("tabManual"),
+
+  uploadSyllabusFieldset: document.getElementById("uploadSyllabusFieldset"),
+  uploadSyllabusAction: document.getElementById("uploadSyllabusAction"),
+  syllabusDropzone: document.getElementById("syllabusDropzone"),
+  syllabusFileInput: document.getElementById("syllabusFileInput"),
+
+  textSyllabusFieldset: document.getElementById("textSyllabusFieldset"),
+  textSyllabusAction: document.getElementById("textSyllabusAction"),
+  textRulesInput: document.getElementById("textRulesInput"),
+  parseTextBtn: document.getElementById("parseTextBtn"),
+
+  ruleForm: document.getElementById("ruleForm"),
+  ruleFieldset: document.getElementById("ruleFieldset"),
+  ruleMode: document.getElementById("ruleMode"),
+  modePageRange: document.getElementById("modePageRange"),
+  modeChapter: document.getElementById("modeChapter"),
+  modeSelectedPages: document.getElementById("modeSelectedPages"),
+  modeRegion: document.getElementById("modeRegion"),
+
+  rangeStart: document.getElementById("rangeStart"),
+  rangeEnd: document.getElementById("rangeEnd"),
+  rangeLabel: document.getElementById("rangeLabel"),
+  chapterName: document.getElementById("chapterName"),
+  chapterStart: document.getElementById("chapterStart"),
+  chapterEnd: document.getElementById("chapterEnd"),
+  chapterBanner: document.getElementById("chapterBanner"),
+  selectedPagesInput: document.getElementById("selectedPagesInput"),
+  selectedPagesLabel: document.getElementById("selectedPagesLabel"),
+  regionPageNum: document.getElementById("regionPageNum"),
+  regionCoordsDisplay: document.getElementById("regionCoordsDisplay"),
+  regionLabel: document.getElementById("regionLabel"),
+
+  markStyleWrapper: document.getElementById("markStyleWrapper"),
+  opacitySlider: document.getElementById("opacitySlider"),
+  opacityVal: document.getElementById("opacityVal"),
+  thicknessSlider: document.getElementById("thicknessSlider"),
+  thicknessVal: document.getElementById("thicknessVal"),
+
+  syllabusProgressWrap: document.getElementById("syllabusProgressWrap"),
+  syllabusProgressBar: document.getElementById("syllabusProgressBar"),
+  syllabusProgressText: document.getElementById("syllabusProgressText"),
+  ruleError: document.getElementById("ruleError"),
+  warningsBox: document.getElementById("warningsBox"),
+  warningsList: document.getElementById("warningsList"),
+
+  rulesCount: document.getElementById("rulesCount"),
+  markedPagesCount: document.getElementById("markedPagesCount"),
+  filterPills: document.querySelectorAll(".filter-pill"),
+  countAll: document.getElementById("countAll"),
+  countConfirmed: document.getElementById("countConfirmed"),
+  countReview: document.getElementById("countReview"),
+  approveAllBtn: document.getElementById("approveAllBtn"),
+  exportJsonLink: document.getElementById("exportJsonLink"),
+  importJsonBtn: document.getElementById("importJsonBtn"),
+  importJsonInput: document.getElementById("importJsonInput"),
+  rulesList: document.getElementById("rulesList"),
+
+  includeReviewToggle: document.getElementById("includeReviewToggle"),
+  flattenToggle: document.getElementById("flattenToggle"),
+  exportBtn: document.getElementById("exportBtn"),
+  downloadReportTopBtn: document.getElementById("downloadReportTopBtn"),
+  exportProgressWrap: document.getElementById("exportProgressWrap"),
+  exportProgressBar: document.getElementById("exportProgressBar"),
+  exportProgressText: document.getElementById("exportProgressText"),
+  exportResultBox: document.getElementById("exportResultBox"),
+  exportSummaryText: document.getElementById("exportSummaryText"),
+  originalVerifiedText: document.getElementById("originalVerifiedText"),
+  downloadMarkedBtn: document.getElementById("downloadMarkedBtn"),
+  downloadReportAfterExport: document.getElementById("downloadReportAfterExport"),
+  downloadOriginalAfterExport: document.getElementById("downloadOriginalAfterExport"),
+  markLogCount: document.getElementById("markLogCount"),
+  markLogList: document.getElementById("markLogList"),
+  exportError: document.getElementById("exportError"),
+
+  prevPageBtn: document.getElementById("prevPageBtn"),
+  nextPageBtn: document.getElementById("nextPageBtn"),
+  pageJumpInput: document.getElementById("pageJumpInput"),
+  totalPagesText: document.getElementById("totalPagesText"),
+  pageStatusBadge: document.getElementById("pageStatusBadge"),
+  zoomOutBtn: document.getElementById("zoomOutBtn"),
+  zoomInBtn: document.getElementById("zoomInBtn"),
+  zoomText: document.getElementById("zoomText"),
+  markedJumpBar: document.getElementById("markedJumpBar"),
+  markedPageChips: document.getElementById("markedPageChips"),
+  emptyViewer: document.getElementById("emptyViewer"),
+  pageStage: document.getElementById("pageStage"),
+  pageImage: document.getElementById("pageImage"),
+  regionSelectionBox: document.getElementById("regionSelectionBox"),
+  pageLoadingSpinner: document.getElementById("pageLoadingSpinner"),
+};
+
+// --- PWA Registration & Install Prompt ---
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  state.deferredInstallPrompt = event;
+  el.installPwaBtn.classList.remove("hidden");
+});
+
+el.installPwaBtn.addEventListener("click", async () => {
+  if (!state.deferredInstallPrompt) return;
+  state.deferredInstallPrompt.prompt();
+  await state.deferredInstallPrompt.userChoice;
+  state.deferredInstallPrompt = null;
+  el.installPwaBtn.classList.add("hidden");
+});
+
+// --- Helpers ---
+function showError(targetEl, message) {
+  if (!message) {
+    targetEl.classList.add("hidden");
+    targetEl.textContent = "";
+  } else {
+    targetEl.textContent = message;
+    targetEl.classList.remove("hidden");
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function getSelectedMarkStyle() {
+  const checked = document.querySelector('input[name="markStyle"]:checked');
+  return checked ? checked.value : "cross";
+}
+
+function clearPendingRegion() {
+  state.pendingRegion = null;
+  el.regionSelectionBox.classList.add("hidden");
+  el.regionCoordsDisplay.textContent = "No area drawn yet — drag on the page preview.";
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  el.tabButtons.forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  el.tabUpload.classList.toggle("hidden", tabName !== "upload");
+  el.tabText.classList.toggle("hidden", tabName !== "text");
+  el.tabManual.classList.toggle("hidden", tabName !== "manual");
+  updateModeVisibility();
+}
+
+el.tabButtons.forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+function updateModeVisibility() {
+  const mode = el.ruleMode.value;
+  el.modePageRange.classList.toggle("hidden", mode !== "page_range");
+  el.modeChapter.classList.toggle("hidden", mode !== "chapter");
+  el.modeSelectedPages.classList.toggle("hidden", mode !== "selected_pages");
+  el.modeRegion.classList.toggle("hidden", mode !== "region");
+
+  const drawActive = state.activeTab === "manual" && mode === "region" && Boolean(state.sessionId);
+  el.pageStage.classList.toggle("draw-mode", drawActive);
+  if (!drawActive) {
+    clearPendingRegion();
+  } else {
+    el.regionPageNum.textContent = String(state.currentPage);
+  }
+
+  const usingBanner = mode === "chapter" && el.chapterBanner.checked;
+  el.markStyleWrapper.classList.toggle("hidden", usingBanner);
+}
+
+function applySessionState(data) {
+  state.rules = data.rules || [];
+  state.markedPages = data.marked_pages || [];
+  state.warnings = data.warnings || [];
+  state.counts = data.counts || {
+    total: state.rules.length,
+    confirmed: state.rules.filter((r) => r.confidence === "confirmed").length,
+    needs_review: state.rules.filter((r) => r.confidence === "needs_review").length,
+    unlocated: state.rules.filter((r) => !r.matched_pages?.length && !r.matched_regions?.length).length,
+  };
+  renderWarnings();
+  renderRulesList();
+  updateViewerControls();
+}
+
+function renderWarnings() {
+  if (!state.warnings || state.warnings.length === 0) {
+    el.warningsBox.classList.add("hidden");
+    el.warningsList.innerHTML = "";
+    return;
+  }
+  el.warningsList.innerHTML = "";
+  state.warnings.forEach((w) => {
+    const li = document.createElement("li");
+    li.textContent = w;
+    el.warningsList.appendChild(li);
+  });
+  el.warningsBox.classList.remove("hidden");
+}
+
+// --- Book Upload & Sample Loading ---
+async function handleBookLoaded(data) {
+  state.sessionId = data.session_id;
+  state.filename = data.filename;
+  state.pageCount = data.page_count;
+  state.currentPage = 1;
+  clearPendingRegion();
+
+  el.bookName.textContent = data.filename;
+  el.bookTypeBadge.textContent = data.has_text_layer ? "Digital / Hybrid PDF" : "Scanned Image PDF";
+  el.bookPages.textContent = `${data.page_count} page${data.page_count === 1 ? "" : "s"}`;
+  el.downloadOriginalLink.href = `/api/books/${state.sessionId}/original`;
+  el.bookInfoBox.classList.remove("hidden");
+
+  const maxPage = String(data.page_count);
+  [el.rangeStart, el.rangeEnd, el.chapterStart, el.chapterEnd, el.pageJumpInput].forEach((inp) => {
+    inp.max = maxPage;
+  });
+  el.rangeStart.value = String(Math.min(10, data.page_count));
+  el.rangeEnd.value = String(Math.min(20, data.page_count));
+  el.chapterStart.value = String(Math.min(10, data.page_count));
+  el.chapterEnd.value = String(Math.min(20, data.page_count));
+
+  el.uploadSyllabusFieldset.disabled = false;
+  el.textSyllabusFieldset.disabled = false;
+  el.ruleFieldset.disabled = false;
+  el.importJsonBtn.disabled = false;
+
+  el.exportJsonLink.href = `/api/books/${state.sessionId}/rules/export-json`;
+  el.downloadReportTopBtn.href = `/api/books/${state.sessionId}/report?format=html`;
+
+  el.totalPagesText.textContent = maxPage;
+  el.pageJumpInput.disabled = false;
+  el.zoomOutBtn.disabled = false;
+  el.zoomInBtn.disabled = false;
+  el.emptyViewer.classList.add("hidden");
+  el.pageStage.classList.remove("hidden");
+  el.exportResultBox.classList.add("hidden");
+  showError(el.ruleError, "");
+  showError(el.exportError, "");
+
+  updateModeVisibility();
+  applySessionState(data);
+  await loadPagePreview(1);
+}
+
+async function uploadPdfFile(file) {
+  if (!file) return;
+  showError(el.ruleError, "");
+  const formData = new FormData();
+  formData.append("file", file);
+
+  el.loadSampleBtn.disabled = true;
+  try {
+    const res = await fetch("/api/books/upload", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to upload PDF.");
+    await handleBookLoaded(data);
+  } catch (err) {
+    alert(err.message || "Could not upload PDF.");
+  } finally {
+    el.loadSampleBtn.disabled = false;
+    el.pdfInput.value = "";
+  }
+}
+
+el.pdfInput.addEventListener("change", (e) => {
+  if (e.target.files && e.target.files[0]) {
+    uploadPdfFile(e.target.files[0]);
+  }
+});
+
+function wireDropzone(dropEl, handler) {
+  ["dragenter", "dragover"].forEach((evt) => {
+    dropEl.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropEl.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    dropEl.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropEl.classList.remove("dragover");
+    });
+  });
+  dropEl.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handler(file);
+  });
+}
+
+wireDropzone(el.uploadDropzone, uploadPdfFile);
+wireDropzone(el.syllabusDropzone, uploadSyllabusFile);
+
+el.loadSampleBtn.addEventListener("click", async () => {
+  el.loadSampleBtn.disabled = true;
+  el.loadSampleBtn.textContent = "Generating sample scanned book...";
+  try {
+    const res = await fetch("/api/books/sample", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to load sample book.");
+    await handleBookLoaded(data);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    el.loadSampleBtn.disabled = false;
+    el.loadSampleBtn.textContent = "Load 25-Page Sample Scanned Book";
+  }
+});
+
+// --- Syllabus Upload & Typed Text Polling ---
+async function pollSyllabusJob(jobId) {
+  el.syllabusProgressWrap.classList.remove("hidden");
+  el.syllabusProgressBar.style.width = "6%";
+  el.syllabusProgressText.textContent = "Starting...";
+
+  while (true) {
+    const res = await fetch(`/api/books/${state.sessionId}/jobs/${jobId}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Job failed.");
+
+    const pct = data.total ? Math.round((data.current / data.total) * 100) : 15;
+    el.syllabusProgressBar.style.width = `${Math.max(8, pct)}%`;
+    el.syllabusProgressText.textContent = data.message || "Working...";
+
+    if (data.status === "done") {
+      el.syllabusProgressWrap.classList.add("hidden");
+      applySessionState(data);
+      const firstMarked = data.marked_pages?.[0];
+      await loadPagePreview(firstMarked || state.currentPage);
+      return;
+    }
+    if (data.status === "error") {
+      throw new Error(data.error || "Could not process syllabus.");
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+}
+
+async function uploadSyllabusFile(file) {
+  if (!file || !state.sessionId) return;
+  showError(el.ruleError, "");
+  el.uploadSyllabusFieldset.disabled = true;
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("action", el.uploadSyllabusAction.value);
+    const res = await fetch(`/api/books/${state.sessionId}/syllabus/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Syllabus upload failed.");
+    await pollSyllabusJob(data.job_id);
+  } catch (err) {
+    el.syllabusProgressWrap.classList.add("hidden");
+    showError(el.ruleError, err.message);
+  } finally {
+    el.uploadSyllabusFieldset.disabled = false;
+    el.syllabusFileInput.value = "";
+  }
+}
+
+el.syllabusFileInput.addEventListener("change", (e) => {
+  if (e.target.files && e.target.files[0]) {
+    uploadSyllabusFile(e.target.files[0]);
+  }
+});
+
+el.parseTextBtn.addEventListener("click", async () => {
+  if (!state.sessionId) return;
+  const text = el.textRulesInput.value.trim();
+  if (!text) {
+    showError(el.ruleError, "Type or paste at least one rule line first.");
+    return;
+  }
+  showError(el.ruleError, "");
+  el.textSyllabusFieldset.disabled = true;
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/syllabus/text`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        action: el.textSyllabusAction.value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to parse rules.");
+    if (data.status === "done") {
+      applySessionState(data);
+      const firstMarked = data.marked_pages?.[0];
+      await loadPagePreview(firstMarked || state.currentPage);
+    } else {
+      await pollSyllabusJob(data.job_id);
+    }
+  } catch (err) {
+    el.syllabusProgressWrap.classList.add("hidden");
+    showError(el.ruleError, err.message);
+  } finally {
+    el.textSyllabusFieldset.disabled = false;
+  }
+});
+
+// --- Page Preview Rendering ---
+function updateViewerControls() {
+  el.pageJumpInput.value = String(state.currentPage);
+  el.regionPageNum.textContent = String(state.currentPage);
+  el.prevPageBtn.disabled = !state.sessionId || state.currentPage <= 1;
+  el.nextPageBtn.disabled = !state.sessionId || state.currentPage >= state.pageCount;
+  el.zoomText.textContent = `${Math.round(state.zoom * 100)}%`;
+
+  const isMarked = state.markedPages.includes(state.currentPage);
+  el.pageStatusBadge.textContent = state.sessionId ? (isMarked ? "Marked" : "Clean") : "No PDF";
+  el.pageStatusBadge.className = `badge ${
+    !state.sessionId ? "badge-neutral" : isMarked ? "badge-marked" : "badge-clean"
+  }`;
+
+  if (state.markedPages.length > 0) {
+    el.markedJumpBar.classList.remove("hidden");
+    el.markedPageChips.innerHTML = "";
+    const maxChips = 24;
+    const slice = state.markedPages.slice(0, maxChips);
+    slice.forEach((p) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `page-chip${p === state.currentPage ? " active" : ""}`;
+      chip.textContent = `p.${p}`;
+      chip.addEventListener("click", () => loadPagePreview(p));
+      el.markedPageChips.appendChild(chip);
+    });
+    if (state.markedPages.length > maxChips) {
+      const more = document.createElement("span");
+      more.className = "muted-small";
+      more.textContent = `+${state.markedPages.length - maxChips} more`;
+      el.markedPageChips.appendChild(more);
+    }
+  } else {
+    el.markedJumpBar.classList.add("hidden");
+  }
+}
+
+async function loadPagePreview(pageNumber) {
+  if (!state.sessionId) return;
+  const clamped = Math.max(1, Math.min(state.pageCount, pageNumber));
+  if (clamped !== state.currentPage) {
+    clearPendingRegion();
+  }
+  state.currentPage = clamped;
+  updateViewerControls();
+
+  el.pageLoadingSpinner.classList.remove("hidden");
+  const cacheBust = Date.now();
+  const url = `/api/books/${state.sessionId}/pages/${clamped}?zoom=${state.zoom.toFixed(2)}&t=${cacheBust}`;
+
+  await new Promise((resolve) => {
+    el.pageImage.onload = () => {
+      el.pageLoadingSpinner.classList.add("hidden");
+      resolve();
+    };
+    el.pageImage.onerror = () => {
+      el.pageLoadingSpinner.classList.add("hidden");
+      resolve();
+    };
+    el.pageImage.src = url;
+  });
+}
+
+el.prevPageBtn.addEventListener("click", () => loadPagePreview(state.currentPage - 1));
+el.nextPageBtn.addEventListener("click", () => loadPagePreview(state.currentPage + 1));
+
+el.pageJumpInput.addEventListener("change", () => {
+  const target = parseInt(el.pageJumpInput.value, 10);
+  if (!Number.isNaN(target)) loadPagePreview(target);
+});
+
+el.zoomInBtn.addEventListener("click", () => {
+  state.zoom = Math.min(2.4, +(state.zoom + 0.2).toFixed(2));
+  loadPagePreview(state.currentPage);
+});
+
+el.zoomOutBtn.addEventListener("click", () => {
+  state.zoom = Math.max(0.6, +(state.zoom - 0.2).toFixed(2));
+  loadPagePreview(state.currentPage);
+});
+
+window.addEventListener("keydown", (e) => {
+  if (!state.sessionId) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.key === "ArrowLeft") loadPagePreview(state.currentPage - 1);
+  if (e.key === "ArrowRight") loadPagePreview(state.currentPage + 1);
+});
+
+// --- Draw-a-Region Interaction ---
+function getRelativePoint(event) {
+  const rect = el.pageImage.getBoundingClientRect();
+  const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+  const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+  return { x, y, width: rect.width, height: rect.height };
+}
+
+el.pageStage.addEventListener("pointerdown", (e) => {
+  if (state.activeTab !== "manual" || el.ruleMode.value !== "region" || !state.sessionId) return;
+  e.preventDefault();
+  el.pageStage.setPointerCapture(e.pointerId);
+  state.isDrawing = true;
+  state.drawStart = getRelativePoint(e);
+  el.regionSelectionBox.classList.remove("hidden");
+  el.regionSelectionBox.style.left = `${state.drawStart.x}px`;
+  el.regionSelectionBox.style.top = `${state.drawStart.y}px`;
+  el.regionSelectionBox.style.width = "0px";
+  el.regionSelectionBox.style.height = "0px";
+});
+
+el.pageStage.addEventListener("pointermove", (e) => {
+  if (!state.isDrawing || !state.drawStart) return;
+  const pt = getRelativePoint(e);
+  const left = Math.min(state.drawStart.x, pt.x);
+  const top = Math.min(state.drawStart.y, pt.y);
+  const width = Math.abs(pt.x - state.drawStart.x);
+  const height = Math.abs(pt.y - state.drawStart.y);
+  el.regionSelectionBox.style.left = `${left}px`;
+  el.regionSelectionBox.style.top = `${top}px`;
+  el.regionSelectionBox.style.width = `${width}px`;
+  el.regionSelectionBox.style.height = `${height}px`;
+});
+
+el.pageStage.addEventListener("pointerup", (e) => {
+  if (!state.isDrawing || !state.drawStart) return;
+  state.isDrawing = false;
+  const pt = getRelativePoint(e);
+  const left = Math.min(state.drawStart.x, pt.x);
+  const top = Math.min(state.drawStart.y, pt.y);
+  const width = Math.abs(pt.x - state.drawStart.x);
+  const height = Math.abs(pt.y - state.drawStart.y);
+
+  if (width < 10 || height < 10 || pt.width === 0 || pt.height === 0) {
+    clearPendingRegion();
+    return;
+  }
+
+  state.pendingRegion = {
+    page: state.currentPage,
+    x0: +(left / pt.width).toFixed(4),
+    y0: +(top / pt.height).toFixed(4),
+    x1: +((left + width) / pt.width).toFixed(4),
+    y1: +((top + height) / pt.height).toFixed(4),
+  };
+
+  el.regionCoordsDisplay.textContent =
+    `Selected area on page ${state.currentPage} (${Math.round(state.pendingRegion.x0 * 100)}%, ${Math.round(state.pendingRegion.y0 * 100)}% → ${Math.round(state.pendingRegion.x1 * 100)}%, ${Math.round(state.pendingRegion.y1 * 100)}%)`;
+});
+
+// --- Manual Rule Form & Review List ---
+el.ruleMode.addEventListener("change", updateModeVisibility);
+el.chapterBanner.addEventListener("change", updateModeVisibility);
+
+el.opacitySlider.addEventListener("input", () => {
+  el.opacityVal.textContent = `${el.opacitySlider.value}%`;
+});
+
+el.thicknessSlider.addEventListener("input", () => {
+  el.thicknessVal.textContent = `${el.thicknessSlider.value} pt`;
+});
+
+el.filterPills.forEach((pill) => {
+  pill.addEventListener("click", () => {
+    state.ruleFilter = pill.dataset.filter;
+    el.filterPills.forEach((p) => p.classList.toggle("active", p === pill));
+    renderRulesList();
+  });
+});
+
+function renderRulesList() {
+  const total = state.rules.length;
+  const confirmed = state.counts.confirmed || 0;
+  const review = state.counts.needs_review || 0;
+
+  el.rulesCount.textContent = String(total);
+  el.countAll.textContent = String(total);
+  el.countConfirmed.textContent = String(confirmed);
+  el.countReview.textContent = String(review);
+  el.markedPagesCount.textContent = `${state.markedPages.length} page${state.markedPages.length === 1 ? "" : "s"} marked`;
+
+  const hasApprovableReview = state.rules.some(
+    (r) => r.confidence === "needs_review" && (r.matched_pages?.length || r.matched_regions?.length)
+  );
+  el.approveAllBtn.classList.toggle("hidden", !hasApprovableReview);
+
+  const hasRules = Boolean(state.sessionId) && total > 0;
+  el.exportJsonLink.classList.toggle("disabled-link", !hasRules);
+  el.downloadReportTopBtn.classList.toggle("disabled-link", !hasRules);
+
+  const exportEligible = state.rules.some(
+    (r) =>
+      (el.includeReviewToggle.checked || r.confidence === "confirmed") &&
+      (r.matched_pages?.length || r.matched_regions?.length)
+  );
+  el.exportBtn.disabled = !state.sessionId || !exportEligible;
+
+  const filtered = state.rules.filter((r) => {
+    if (state.ruleFilter === "confirmed") return r.confidence === "confirmed";
+    if (state.ruleFilter === "needs_review") return r.confidence === "needs_review";
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    el.rulesList.innerHTML =
+      total === 0
+        ? `<li class="empty-state">No rules yet. Upload a syllabus file, paste rules, or add them manually.</li>`
+        : `<li class="empty-state">No rules match the selected filter.</li>`;
+    return;
+  }
+
+  el.rulesList.innerHTML = "";
+  filtered.forEach((rule) => {
+    const li = document.createElement("li");
+    li.className = "rule-item";
+
+    const isLocated = Boolean(rule.matched_pages?.length || rule.matched_regions?.length);
+    const firstPage = rule.matched_pages?.[0] || rule.matched_regions?.[0]?.page || null;
+    const confBadgeClass = rule.confidence === "confirmed" ? "badge-confirmed" : "badge-review";
+    const confLabel = rule.confidence === "confirmed" ? "Confirmed" : (isLocated ? "Needs Review" : "Unlocated");
+    const actionBadgeClass = rule.action === "include" ? "badge-include" : "badge-exclude";
+    const actionLabel = rule.action === "include" ? "Include" : "Exclude";
+
+    const approveBtnHtml =
+      rule.confidence === "needs_review" && isLocated
+        ? `<button type="button" class="icon-btn icon-btn-approve" data-act="approve" title="Confirm this mark">✓</button>`
+        : "";
+    const viewBtnHtml = firstPage
+      ? `<button type="button" class="icon-btn" data-act="view" title="Jump to page ${firstPage}">View</button>`
+      : "";
+
+    li.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div class="rule-badges">
+          <span class="badge ${confBadgeClass}">${confLabel}</span>
+          <span class="badge ${actionBadgeClass}">${actionLabel}</span>
+        </div>
+        <div class="rule-item-title">${escapeHtml(rule.id)} · ${escapeHtml(rule.target)}</div>
+        <div class="rule-item-meta">
+          Scope: ${escapeHtml(rule.scope)} · Pages: ${escapeHtml(rule.pages_summary)}
+        </div>
+        ${rule.note ? `<div class="rule-item-note">${escapeHtml(rule.note)}</div>` : ""}
+        ${rule.source_text ? `<div class="rule-item-source">${escapeHtml(rule.source_text)}</div>` : ""}
+      </div>
+      <div class="rule-item-actions" style="flex-direction:column;align-items:flex-end;">
+        <div style="display:flex;gap:4px;">
+          ${approveBtnHtml}
+          ${viewBtnHtml}
+          <button type="button" class="icon-btn icon-btn-danger" data-act="delete" title="Delete rule">✕</button>
+        </div>
+        <select class="rule-style-select" title="Mark style">
+          <option value="cross" ${rule.mark_style === "cross" ? "selected" : ""}>Cross</option>
+          <option value="strike" ${rule.mark_style === "strike" ? "selected" : ""}>Line Cut</option>
+          <option value="box" ${rule.mark_style === "box" ? "selected" : ""}>Box</option>
+          <option value="box_cross" ${rule.mark_style === "box_cross" ? "selected" : ""}>Box + Cross</option>
+          <option value="highlight" ${rule.mark_style === "highlight" ? "selected" : ""}>Highlight</option>
+        </select>
+      </div>
+    `;
+
+    li.querySelector('[data-act="view"]')?.addEventListener("click", () => loadPagePreview(firstPage));
+    li.querySelector('[data-act="approve"]')?.addEventListener("click", () =>
+      patchRule(rule.id, { confidence: "confirmed" })
+    );
+    li.querySelector('[data-act="delete"]')?.addEventListener("click", () => deleteRule(rule.id));
+    li.querySelector(".rule-style-select")?.addEventListener("change", (ev) =>
+      patchRule(rule.id, { mark_style: ev.target.value })
+    );
+
+    el.rulesList.appendChild(li);
+  });
+}
+
+el.includeReviewToggle.addEventListener("change", () => renderRulesList());
+
+el.ruleForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.sessionId) return;
+  showError(el.ruleError, "");
+
+  const mode = el.ruleMode.value;
+  const opacity = Number(el.opacitySlider.value) / 100;
+  const thickness = Number(el.thicknessSlider.value);
+  const markStyle = getSelectedMarkStyle();
+
+  const body = {
+    scope: "page_range",
+    target: "",
+    page_spec: "",
+    regions: [],
+    mark_style: markStyle,
+    chapter_banner: false,
+    opacity,
+    thickness,
+  };
+
+  if (mode === "page_range") {
+    body.scope = "page_range";
+    body.page_spec = `${el.rangeStart.value}-${el.rangeEnd.value}`;
+    body.target = el.rangeLabel.value.trim();
+  } else if (mode === "chapter") {
+    body.scope = "chapter";
+    body.page_spec = `${el.chapterStart.value}-${el.chapterEnd.value}`;
+    body.target = el.chapterName.value.trim() || `Chapter (Pages ${body.page_spec})`;
+    body.chapter_banner = el.chapterBanner.checked;
+  } else if (mode === "selected_pages") {
+    body.scope = "page_range";
+    body.page_spec = el.selectedPagesInput.value.trim();
+    body.target = el.selectedPagesLabel.value.trim();
+  } else if (mode === "region") {
+    if (!state.pendingRegion) {
+      showError(el.ruleError, "Drag a rectangle on the page preview first.");
+      return;
+    }
+    body.scope = "region";
+    body.target = el.regionLabel.value.trim();
+    body.regions = [{ ...state.pendingRegion, label: body.target }];
+  }
+
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/rules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not add rule.");
+
+    clearPendingRegion();
+    applySessionState(data);
+    const jumpPage = data.rule.matched_pages?.[0] || state.currentPage;
+    await loadPagePreview(jumpPage);
+  } catch (err) {
+    showError(el.ruleError, err.message);
+  }
+});
+
+async function patchRule(ruleId, patch) {
+  if (!state.sessionId) return;
+  showError(el.ruleError, "");
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/rules/${encodeURIComponent(ruleId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not update rule.");
+    applySessionState(data);
+    await loadPagePreview(state.currentPage);
+  } catch (err) {
+    showError(el.ruleError, err.message);
+  }
+}
+
+async function deleteRule(ruleId) {
+  if (!state.sessionId) return;
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not delete rule.");
+    applySessionState(data);
+    await loadPagePreview(state.currentPage);
+  } catch (err) {
+    showError(el.ruleError, err.message);
+  }
+}
+
+el.approveAllBtn.addEventListener("click", async () => {
+  if (!state.sessionId) return;
+  try {
+    const res = await fetch(`/api/books/${state.sessionId}/rules/approve-all`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not approve rules.");
+    applySessionState(data);
+    await loadPagePreview(state.currentPage);
+  } catch (err) {
+    showError(el.ruleError, err.message);
+  }
+});
+
+el.importJsonBtn.addEventListener("click", () => {
+  if (state.sessionId) el.importJsonInput.click();
+});
+
+el.importJsonInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file || !state.sessionId) return;
+  showError(el.ruleError, "");
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/books/${state.sessionId}/rules/import-json`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not import JSON rules.");
+    applySessionState(data);
+    await loadPagePreview(data.marked_pages?.[0] || state.currentPage);
+  } catch (err) {
+    showError(el.ruleError, err.message);
+  } finally {
+    el.importJsonInput.value = "";
+  }
+});
+
+// --- Export Marked PDF with Progress ---
+el.exportBtn.addEventListener("click", async () => {
+  if (!state.sessionId || state.rules.length === 0) return;
+  showError(el.exportError, "");
+  el.exportResultBox.classList.add("hidden");
+  el.exportProgressWrap.classList.remove("hidden");
+  el.exportProgressBar.style.width = "8%";
+  el.exportProgressText.textContent = "Starting export...";
+  el.exportBtn.disabled = true;
+
+  try {
+    const startRes = await fetch(`/api/books/${state.sessionId}/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        flatten: el.flattenToggle.checked,
+        include_needs_review: el.includeReviewToggle.checked,
+      }),
+    });
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.detail || "Failed to start export.");
+
+    const exportId = startData.export_id;
+
+    while (true) {
+      const statusRes = await fetch(
+        `/api/books/${state.sessionId}/exports/${exportId}/status`
+      );
+      const statusData = await statusRes.json();
+      if (!statusRes.ok) throw new Error(statusData.detail || "Export status error.");
+
+      const pct = statusData.total_pages
+        ? Math.round((statusData.current_page / statusData.total_pages) * 100)
+        : 0;
+      el.exportProgressBar.style.width = `${Math.max(10, pct)}%`;
+      el.exportProgressText.textContent =
+        `Processing page ${statusData.current_page} of ${statusData.total_pages}...`;
+
+      if (statusData.status === "done") {
+        el.exportProgressWrap.classList.add("hidden");
+        el.exportResultBox.classList.remove("hidden");
+        const modeText = statusData.flattened ? "Flattened (locked)" : "Editable PDF annotations";
+        el.exportSummaryText.textContent =
+          `Ready! ${statusData.total_marks} mark(s) on pages ${statusData.marked_pages_summary} (${modeText}).`;
+        el.originalVerifiedText.textContent = statusData.original_verified
+          ? "✓ Verified: Original PDF SHA-256 checksum is unchanged."
+          : "Warning: Could not verify original checksum.";
+        el.downloadMarkedBtn.href = statusData.download_url;
+        el.downloadReportAfterExport.href = statusData.report_download_url;
+        el.downloadOriginalAfterExport.href = statusData.original_download_url;
+
+        el.markLogCount.textContent = String(statusData.mark_records.length);
+        el.markLogList.innerHTML = "";
+        statusData.mark_records.forEach((rec) => {
+          const item = document.createElement("li");
+          item.textContent = `Page ${rec.page} · [${rec.rule_id}] ${rec.mark_kind} — ${rec.rule_target}`;
+          el.markLogList.appendChild(item);
+        });
+        break;
+      }
+
+      if (statusData.status === "error") {
+        throw new Error(statusData.error || "Export failed.");
+      }
+
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  } catch (err) {
+    el.exportProgressWrap.classList.add("hidden");
+    showError(el.exportError, err.message);
+  } finally {
+    renderRulesList();
+  }
+});
