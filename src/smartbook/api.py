@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -15,6 +16,8 @@ from fastapi.staticfiles import StaticFiles
 import httpx
 import pymupdf
 from pydantic import BaseModel, Field
+
+from .ai_syllabus import AiSyllabusConfig, DEFAULT_OLLAMA_URL, parse_syllabus_with_ai
 
 from .locator import BookIndex, build_index, locate_rules
 from .marker import ExportResult, PdfInfo, export_marked_pdf, get_pdf_info, render_page_preview_png
@@ -40,7 +43,7 @@ from .storage import (
     save_cached_remote_file,
     save_uploaded_pdf,
 )
-from .syllabus_ingest import ingest_syllabus_file
+from .syllabus_ingest import IMAGE_EXTENSIONS, ingest_syllabus_file, ingest_syllabus_images
 from .text_parser import parse_text_rules
 
 # Locate the project's `static/` directory relative to this file (`src/smartbook/api.py`).
@@ -146,6 +149,11 @@ class PatchRuleRequest(BaseModel):
 class TextSyllabusRequest(BaseModel):
     text: str
     action: RuleAction = "exclude"
+    ai_mode: Literal["auto", "ai", "offline"] = "auto"
+    ai_provider: Literal["gemini", "ollama"] = "gemini"
+    ai_api_key: str = ""
+    ai_model: str = ""
+    ai_base_url: str = DEFAULT_OLLAMA_URL
 
 
 class UrlBookRequest(BaseModel):
@@ -155,6 +163,11 @@ class UrlBookRequest(BaseModel):
 class UrlSyllabusRequest(BaseModel):
     url: str
     action: RuleAction = "exclude"
+    ai_mode: Literal["auto", "ai", "offline"] = "auto"
+    ai_provider: Literal["gemini", "ollama"] = "gemini"
+    ai_api_key: str = ""
+    ai_model: str = ""
+    ai_base_url: str = DEFAULT_OLLAMA_URL
 
 
 class ExportRequest(BaseModel):
@@ -174,7 +187,14 @@ def _needs_book_locating(rules: list[Rule]) -> bool:
     for r in rules:
         if r.matched_pages or r.matched_regions:
             continue
-        if r.extra.get("section_no") or r.extra.get("question_no") or r.extra.get("chapter") or r.extra.get("title"):
+        if (
+            r.extra.get("section_no")
+            or r.extra.get("question_no")
+            or r.extra.get("exercise_no")
+            or r.extra.get("printed_pages")
+            or r.extra.get("chapter")
+            or r.extra.get("title")
+        ):
             return True
     return False
 
@@ -350,7 +370,12 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "phase": 3, "ocr_ready": True}
+        return {
+            "status": "ok",
+            "phase": 3,
+            "ocr_ready": True,
+            "gemini_env_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        }
 
     # --- Book upload & sample loader ---
 
@@ -751,6 +776,7 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
         filename: str,
         raw_bytes: bytes,
         action: RuleAction,
+        ai_config: AiSyllabusConfig | None = None,
     ) -> None:
         def _on_syl_prog(done: int, total: int) -> None:
             job.current = done
@@ -765,35 +791,136 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
             start_num=session.next_rule_num,
             total_book_pages=session.info.page_count,
             progress=_on_syl_prog,
+            ai_config=ai_config,
         )
         job.detected_format = detected_fmt
         _run_locating_pipeline(session, job, new_rules, warnings)
 
+    def _normalize_upload_name(filename: str | None, content_type: str | None, index: int) -> str:
+        raw = (filename or "").strip()
+        ctype = (content_type or "").lower()
+        if raw and Path(raw).suffix:
+            return raw
+        if "png" in ctype:
+            ext = ".png"
+        elif "webp" in ctype:
+            ext = ".webp"
+        elif "bmp" in ctype:
+            ext = ".bmp"
+        elif "tiff" in ctype:
+            ext = ".tiff"
+        elif "jpeg" in ctype or "jpg" in ctype:
+            ext = ".jpg"
+        elif "pdf" in ctype:
+            ext = ".pdf"
+        else:
+            ext = ".png"
+        stem = Path(raw).stem if raw else f"syllabus_page_{index}"
+        return f"{stem}{ext}"
+
+    def _is_image_upload(filename: str, content_type: str | None) -> bool:
+        return Path(filename).suffix.lower() in IMAGE_EXTENSIONS or (content_type or "").lower().startswith("image/")
+
     @app.post("/api/books/{session_id}/syllabus/upload")
     async def upload_syllabus(
         session_id: str,
-        file: UploadFile = File(...),
+        file: UploadFile | None = File(default=None),
+        files: list[UploadFile] | None = File(default=None),
         action: RuleAction = Form(default="exclude"),
+        ai_mode: Literal["auto", "ai", "offline"] = Form(default="auto"),
+        ai_provider: Literal["gemini", "ollama"] = Form(default="gemini"),
+        ai_api_key: str = Form(default=""),
+        ai_model: str = Form(default=""),
+        ai_base_url: str = Form(default=DEFAULT_OLLAMA_URL),
     ) -> dict:
         session = _get_session(session_id)
-        filename = file.filename or "syllabus.pdf"
-        raw_bytes = await file.read()
-        if not raw_bytes:
-            raise HTTPException(status_code=400, detail="Uploaded syllabus file is empty.")
+        uploads = ([file] if file is not None else []) + (files or [])
+        if not uploads:
+            raise HTTPException(status_code=400, detail="Please upload at least one syllabus file.")
+        if len(uploads) > 20:
+            raise HTTPException(status_code=400, detail="You can upload up to 20 syllabus images at once.")
+
+        ai_cfg = AiSyllabusConfig(
+            mode=ai_mode,
+            provider=ai_provider,
+            api_key=ai_api_key,
+            model=ai_model,
+            base_url=ai_base_url,
+        )
+
+        if len(uploads) == 1:
+            up = uploads[0]
+            filename = _normalize_upload_name(up.filename, up.content_type, 1)
+            raw_bytes = await up.read()
+            if not raw_bytes:
+                raise HTTPException(status_code=400, detail="Uploaded syllabus file is empty.")
+
+            job_id = uuid.uuid4().hex[:10]
+            job = SyllabusJob(job_id=job_id, stage="reading_syllabus", message="Reading syllabus file...")
+            with sessions_lock:
+                session.jobs[job_id] = job
+
+            def _worker() -> None:
+                try:
+                    _ingest_syllabus_and_locate(session, job, filename, raw_bytes, action, ai_cfg)
+                except Exception as exc:
+                    job.error = str(exc)
+                    job.status = "error"
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return {"job_id": job_id, "status": job.status}
+
+        image_batch: list[tuple[str, bytes]] = []
+        total_bytes = 0
+        for idx_up, up in enumerate(uploads, start=1):
+            fname = _normalize_upload_name(up.filename, up.content_type, idx_up)
+            if not _is_image_upload(fname, up.content_type):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Upload either one PDF/text file, or multiple syllabus images.",
+                )
+            data_bytes = await up.read()
+            if not data_bytes:
+                raise HTTPException(status_code=400, detail=f"Uploaded image #{idx_up} is empty.")
+            total_bytes += len(data_bytes)
+            if total_bytes > 50 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Total uploaded images exceed 50 MB limit.")
+            image_batch.append((fname, data_bytes))
 
         job_id = uuid.uuid4().hex[:10]
-        job = SyllabusJob(job_id=job_id, stage="reading_syllabus", message="Reading syllabus file...")
+        job = SyllabusJob(
+            job_id=job_id,
+            stage="reading_syllabus",
+            current=0,
+            total=len(image_batch),
+            message=f"Reading syllabus image 0/{len(image_batch)}...",
+        )
         with sessions_lock:
             session.jobs[job_id] = job
 
-        def _worker() -> None:
+        def _batch_worker() -> None:
             try:
-                _ingest_syllabus_and_locate(session, job, filename, raw_bytes, action)
+                def _on_img_prog(done: int, total: int) -> None:
+                    job.current = done
+                    job.total = total
+                    job.message = f"Reading syllabus image {done}/{total}..."
+
+                new_rules, warnings, detected_fmt = ingest_syllabus_images(
+                    images=image_batch,
+                    storage_root=storage_root,
+                    default_action=action,
+                    start_num=session.next_rule_num,
+                    total_book_pages=session.info.page_count,
+                    progress=_on_img_prog,
+                    ai_config=ai_cfg,
+                )
+                job.detected_format = detected_fmt
+                _run_locating_pipeline(session, job, new_rules, warnings)
             except Exception as exc:
                 job.error = str(exc)
                 job.status = "error"
 
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_batch_worker, daemon=True).start()
         return {"job_id": job_id, "status": job.status}
 
     @app.post("/api/books/{session_id}/syllabus/from-url")
@@ -807,6 +934,13 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        ai_cfg = AiSyllabusConfig(
+            mode=payload.ai_mode,
+            provider=payload.ai_provider,
+            api_key=payload.ai_api_key,
+            model=payload.ai_model,
+            base_url=payload.ai_base_url,
+        )
         job_id = uuid.uuid4().hex[:10]
         job = SyllabusJob(
             job_id=job_id,
@@ -845,7 +979,7 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
                     job.stage = "reading_syllabus"
                     job.message = f"Reading {filename}..."
                 _ingest_syllabus_and_locate(
-                    session, job, filename, raw_bytes, payload.action
+                    session, job, filename, raw_bytes, payload.action, ai_cfg
                 )
             except Exception as exc:
                 job.error = str(exc)
@@ -859,6 +993,41 @@ def create_app(storage_root: Path = DEFAULT_STORAGE_ROOT) -> FastAPI:
         session = _get_session(session_id)
         if not payload.text.strip():
             raise HTTPException(status_code=400, detail="Please enter at least one syllabus rule.")
+
+        ai_cfg = AiSyllabusConfig(
+            mode=payload.ai_mode,
+            provider=payload.ai_provider,
+            api_key=payload.ai_api_key,
+            model=payload.ai_model,
+            base_url=payload.ai_base_url,
+        )
+        if ai_cfg.mode == "ai":
+            job_id = uuid.uuid4().hex[:10]
+            job = SyllabusJob(
+                job_id=job_id,
+                stage="reading_syllabus",
+                message="Reading syllabus text with Free AI Reader...",
+            )
+            with sessions_lock:
+                session.jobs[job_id] = job
+
+            def _ai_text_worker() -> None:
+                try:
+                    new_rules, warnings, fmt = parse_syllabus_with_ai(
+                        filename="syllabus.txt",
+                        raw_text=payload.text,
+                        default_action=payload.action,
+                        start_num=session.next_rule_num,
+                        config=ai_cfg,
+                    )
+                    job.detected_format = fmt
+                    _run_locating_pipeline(session, job, new_rules, warnings)
+                except Exception as exc:
+                    job.error = str(exc)
+                    job.status = "error"
+
+            threading.Thread(target=_ai_text_worker, daemon=True).start()
+            return {"job_id": job_id, "status": job.status}
 
         new_rules, warnings = parse_text_rules(
             payload.text,

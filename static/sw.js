@@ -2,11 +2,11 @@
 // Caches the static UI shell so the app is installable as a PWA while keeping
 // all PDF and API requests live against the local Python backend.
 
-const CACHE_NAME = "smartbook-shell-v8";
+const CACHE_NAME = "smartbook-shell-v11";
 const SHELL_ASSETS = [
   "/",
-  "/static/styles.css",
-  "/static/app.js",
+  "/static/styles.css?v=11",
+  "/static/app.js?v=11",
   "/manifest.webmanifest",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png"

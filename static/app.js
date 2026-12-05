@@ -16,6 +16,8 @@ const state = {
   isDrawing: false,
   drawStart: null,
   deferredInstallPrompt: null,
+  queuedSyllabusImages: [], // { id, file, url }
+  pasteCounter: 0,
 };
 
 // DOM references
@@ -61,8 +63,23 @@ const el = {
 
   uploadSyllabusFieldset: document.getElementById("uploadSyllabusFieldset"),
   uploadSyllabusAction: document.getElementById("uploadSyllabusAction"),
+  syllabusAiMode: document.getElementById("syllabusAiMode"),
+  aiProviderSection: document.getElementById("aiProviderSection"),
+  syllabusAiProvider: document.getElementById("syllabusAiProvider"),
+  geminiKeyWrap: document.getElementById("geminiKeyWrap"),
+  geminiApiKey: document.getElementById("geminiApiKey"),
+  geminiKeyHint: document.getElementById("geminiKeyHint"),
+  ollamaConfigWrap: document.getElementById("ollamaConfigWrap"),
+  ollamaModel: document.getElementById("ollamaModel"),
+  ollamaUrl: document.getElementById("ollamaUrl"),
   syllabusDropzone: document.getElementById("syllabusDropzone"),
   syllabusFileInput: document.getElementById("syllabusFileInput"),
+  pasteClipboardBtn: document.getElementById("pasteClipboardBtn"),
+  syllabusImagesTray: document.getElementById("syllabusImagesTray"),
+  queuedImagesCount: document.getElementById("queuedImagesCount"),
+  queuedImagesList: document.getElementById("queuedImagesList"),
+  clearQueuedImagesBtn: document.getElementById("clearQueuedImagesBtn"),
+  processQueuedImagesBtn: document.getElementById("processQueuedImagesBtn"),
   syllabusUrlInput: document.getElementById("syllabusUrlInput"),
   loadSyllabusUrlBtn: document.getElementById("loadSyllabusUrlBtn"),
 
@@ -327,6 +344,7 @@ async function handleBookLoaded(data) {
   state.pageCount = data.page_count;
   state.currentPage = 1;
   clearPendingRegion();
+  clearQueuedImages();
 
   el.bookName.textContent = data.filename;
   el.bookTypeBadge.textContent = data.has_text_layer ? "Digital PDF" : "Scanned PDF";
@@ -485,7 +503,7 @@ el.pdfInput.addEventListener("change", (e) => {
   }
 });
 
-function wireDropzone(dropEl, handler) {
+function wireDropzone(dropEl, handler, allowMultiple = false) {
   ["dragenter", "dragover"].forEach((evt) => {
     dropEl.addEventListener(evt, (e) => {
       e.preventDefault();
@@ -499,13 +517,18 @@ function wireDropzone(dropEl, handler) {
     });
   });
   dropEl.addEventListener("drop", (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handler(file);
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    if (allowMultiple) {
+      handler(files);
+    } else {
+      handler(files[0]);
+    }
   });
 }
 
-wireDropzone(el.uploadDropzone, uploadPdfFile);
-wireDropzone(el.syllabusDropzone, uploadSyllabusFile);
+wireDropzone(el.uploadDropzone, uploadPdfFile, false);
+wireDropzone(el.syllabusDropzone, handleSyllabusFiles, true);
 
 el.loadSampleBtn.addEventListener("click", async () => {
   showError(el.bookUrlError, "");
@@ -633,6 +656,205 @@ async function pollSyllabusJob(jobId) {
   }
 }
 
+// --- Free AI Reader Settings (saved locally in browser) ---
+function initAiSettings() {
+  try {
+    const savedMode = localStorage.getItem("smartbook_ai_mode");
+    const savedProv = localStorage.getItem("smartbook_ai_provider");
+    const savedKey = localStorage.getItem("smartbook_gemini_key");
+    const savedModel = localStorage.getItem("smartbook_ollama_model");
+    const savedUrl = localStorage.getItem("smartbook_ollama_url");
+    if (savedMode && el.syllabusAiMode) el.syllabusAiMode.value = savedMode;
+    if (savedProv && el.syllabusAiProvider) el.syllabusAiProvider.value = savedProv;
+    if (savedKey && el.geminiApiKey) el.geminiApiKey.value = savedKey;
+    if (savedModel && el.ollamaModel) el.ollamaModel.value = savedModel;
+    if (savedUrl && el.ollamaUrl) el.ollamaUrl.value = savedUrl;
+  } catch {
+    // Ignore storage quota / private mode issues.
+  }
+  syncAiVisibility();
+  fetch("/api/health")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data?.gemini_env_configured && el.geminiKeyHint) {
+        el.geminiKeyHint.textContent = "Server Gemini key is active (or paste your own free key above).";
+      }
+    })
+    .catch(() => {});
+}
+
+function syncAiVisibility() {
+  const mode = el.syllabusAiMode?.value || "auto";
+  const prov = el.syllabusAiProvider?.value || "gemini";
+  el.aiProviderSection?.classList.toggle("hidden", mode === "offline");
+  el.geminiKeyWrap?.classList.toggle("hidden", prov !== "gemini");
+  el.ollamaConfigWrap?.classList.toggle("hidden", prov !== "ollama");
+}
+
+function persistAiSettings() {
+  syncAiVisibility();
+  try {
+    if (el.syllabusAiMode) localStorage.setItem("smartbook_ai_mode", el.syllabusAiMode.value);
+    if (el.syllabusAiProvider) localStorage.setItem("smartbook_ai_provider", el.syllabusAiProvider.value);
+    if (el.geminiApiKey) localStorage.setItem("smartbook_gemini_key", el.geminiApiKey.value.trim());
+    if (el.ollamaModel) localStorage.setItem("smartbook_ollama_model", el.ollamaModel.value.trim());
+    if (el.ollamaUrl) localStorage.setItem("smartbook_ollama_url", el.ollamaUrl.value.trim());
+  } catch {
+    // Ignore storage quota / private mode issues.
+  }
+}
+
+function getAiPayload() {
+  const prov = el.syllabusAiProvider?.value || "gemini";
+  return {
+    ai_mode: el.syllabusAiMode?.value || "auto",
+    ai_provider: prov,
+    ai_api_key: prov === "gemini" ? (el.geminiApiKey?.value || "").trim() : "",
+    ai_model: prov === "ollama" ? (el.ollamaModel?.value || "").trim() : "",
+    ai_base_url: prov === "ollama" ? (el.ollamaUrl?.value || "http://127.0.0.1:11434").trim() : "http://127.0.0.1:11434",
+  };
+}
+
+[el.syllabusAiMode, el.syllabusAiProvider].forEach((node) => {
+  node?.addEventListener("change", persistAiSettings);
+});
+[el.geminiApiKey, el.ollamaModel, el.ollamaUrl].forEach((node) => {
+  node?.addEventListener("input", persistAiSettings);
+});
+
+const MAX_QUEUED_IMAGES = 20;
+
+function isImageFile(file) {
+  if (!file) return false;
+  if (file.type && file.type.toLowerCase().startsWith("image/")) return true;
+  return /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file.name || "");
+}
+
+function flashPasteTarget() {
+  [el.syllabusDropzone, el.syllabusImagesTray].forEach((node) => {
+    if (!node) return;
+    node.classList.remove("paste-flash");
+    void node.offsetWidth;
+    node.classList.add("paste-flash");
+    setTimeout(() => node.classList.remove("paste-flash"), 700);
+  });
+}
+
+function clearQueuedImages() {
+  state.queuedSyllabusImages.forEach((item) => {
+    if (item.url) URL.revokeObjectURL(item.url);
+  });
+  state.queuedSyllabusImages = [];
+  renderQueuedImages();
+}
+
+function moveQueuedImage(index, delta) {
+  const next = index + delta;
+  if (next < 0 || next >= state.queuedSyllabusImages.length) return;
+  const arr = state.queuedSyllabusImages;
+  [arr[index], arr[next]] = [arr[next], arr[index]];
+  renderQueuedImages();
+}
+
+function removeQueuedImage(index) {
+  const [removed] = state.queuedSyllabusImages.splice(index, 1);
+  if (removed?.url) URL.revokeObjectURL(removed.url);
+  renderQueuedImages();
+}
+
+function renderQueuedImages() {
+  if (!el.syllabusImagesTray || !el.queuedImagesList || !el.queuedImagesCount) return;
+  const count = state.queuedSyllabusImages.length;
+  el.queuedImagesCount.textContent = String(count);
+  el.syllabusImagesTray.classList.toggle("hidden", count === 0);
+  if (el.processQueuedImagesBtn) {
+    el.processQueuedImagesBtn.textContent =
+      count === 1 ? "Read & Mark 1 Image" : `Read & Mark ${count} Images`;
+  }
+  el.queuedImagesList.innerHTML = "";
+
+  state.queuedSyllabusImages.forEach((item, idx) => {
+    const card = document.createElement("div");
+    card.className = "queued-image-card";
+    card.title = item.file.name || `Page ${idx + 1}`;
+    card.innerHTML = `
+      <span class="queued-image-num">${idx + 1}</span>
+      <img class="queued-image-thumb" src="${item.url}" alt="Syllabus page ${idx + 1}" />
+      <div class="queued-image-bar">
+        <button type="button" class="queued-image-btn" data-act="left" title="Move left" ${idx === 0 ? "disabled" : ""}>←</button>
+        <button type="button" class="queued-image-btn" data-act="right" title="Move right" ${idx === count - 1 ? "disabled" : ""}>→</button>
+        <button type="button" class="queued-image-btn remove" data-act="remove" title="Remove">✕</button>
+      </div>
+    `;
+    card.querySelector('[data-act="left"]')?.addEventListener("click", () => moveQueuedImage(idx, -1));
+    card.querySelector('[data-act="right"]')?.addEventListener("click", () => moveQueuedImage(idx, 1));
+    card.querySelector('[data-act="remove"]')?.addEventListener("click", () => removeQueuedImage(idx));
+    el.queuedImagesList.appendChild(card);
+  });
+}
+
+function handleSyllabusFiles(fileList) {
+  if (!state.sessionId || !fileList) return;
+  const files = Array.from(fileList);
+  if (files.length === 0) return;
+
+  showError(el.ruleError, "");
+  const imgs = files.filter(isImageFile);
+  const others = files.filter((f) => !isImageFile(f));
+
+  if (
+    others.length > 0 &&
+    (imgs.length > 0 || others.length > 1 || state.queuedSyllabusImages.length > 0)
+  ) {
+    showError(
+      el.ruleError,
+      "Upload either one PDF/text file, or multiple syllabus images."
+    );
+    return;
+  }
+
+  if (others.length === 1) {
+    uploadSyllabusFile(others[0]);
+    return;
+  }
+
+  if (state.queuedSyllabusImages.length + imgs.length > MAX_QUEUED_IMAGES) {
+    showError(
+      el.ruleError,
+      `You can queue up to ${MAX_QUEUED_IMAGES} syllabus images at a time.`
+    );
+    return;
+  }
+
+  imgs.forEach((imgFile) => {
+    state.queuedSyllabusImages.push({
+      id: `${Date.now()}_${Math.random().toString(16).slice(2)}`,
+      file: imgFile,
+      url: URL.createObjectURL(imgFile),
+    });
+  });
+  renderQueuedImages();
+  flashPasteTarget();
+}
+
+async function _postSyllabusFormData(formData) {
+  const ai = getAiPayload();
+  formData.append("action", el.uploadSyllabusAction.value);
+  formData.append("ai_mode", ai.ai_mode);
+  formData.append("ai_provider", ai.ai_provider);
+  formData.append("ai_api_key", ai.ai_api_key);
+  formData.append("ai_model", ai.ai_model);
+  formData.append("ai_base_url", ai.ai_base_url);
+
+  const res = await fetch(`/api/books/${state.sessionId}/syllabus/upload`, {
+    method: "POST",
+    body: formData,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || "Syllabus upload failed.");
+  await pollSyllabusJob(data.job_id);
+}
+
 async function uploadSyllabusFile(file) {
   if (!file || !state.sessionId) return;
   showError(el.ruleError, "");
@@ -640,14 +862,7 @@ async function uploadSyllabusFile(file) {
   try {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("action", el.uploadSyllabusAction.value);
-    const res = await fetch(`/api/books/${state.sessionId}/syllabus/upload`, {
-      method: "POST",
-      body: formData,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Syllabus upload failed.");
-    await pollSyllabusJob(data.job_id);
+    await _postSyllabusFormData(formData);
   } catch (err) {
     el.syllabusProgressWrap.classList.add("hidden");
     showError(el.ruleError, friendlyErrorMessage(err, "Syllabus upload failed."));
@@ -657,10 +872,159 @@ async function uploadSyllabusFile(file) {
   }
 }
 
-el.syllabusFileInput.addEventListener("change", (e) => {
-  if (e.target.files && e.target.files[0]) {
-    uploadSyllabusFile(e.target.files[0]);
+async function uploadQueuedSyllabusImages() {
+  if (!state.sessionId || state.queuedSyllabusImages.length === 0) return;
+  showError(el.ruleError, "");
+  el.uploadSyllabusFieldset.disabled = true;
+  if (el.processQueuedImagesBtn) el.processQueuedImagesBtn.textContent = "Reading images...";
+  try {
+    const formData = new FormData();
+    state.queuedSyllabusImages.forEach((item) => {
+      formData.append("files", item.file, item.file.name || "syllabus.png");
+    });
+    await _postSyllabusFormData(formData);
+    clearQueuedImages();
+  } catch (err) {
+    el.syllabusProgressWrap.classList.add("hidden");
+    showError(el.ruleError, friendlyErrorMessage(err, "Could not process syllabus images."));
+  } finally {
+    el.uploadSyllabusFieldset.disabled = false;
+    renderQueuedImages();
   }
+}
+
+el.clearQueuedImagesBtn?.addEventListener("click", clearQueuedImages);
+el.processQueuedImagesBtn?.addEventListener("click", uploadQueuedSyllabusImages);
+
+el.syllabusFileInput.addEventListener("change", (e) => {
+  if (e.target.files && e.target.files.length > 0) {
+    handleSyllabusFiles(e.target.files);
+    el.syllabusFileInput.value = "";
+  }
+});
+
+let lastPasteHandledAt = 0;
+
+function queuePastedImageFiles(blobs) {
+  const named = blobs.map((blob) => {
+    state.pasteCounter += 1;
+    const rawName = (blob.name || "").trim();
+    if (rawName && !/^image\.[a-z0-9]+$/i.test(rawName)) {
+      return blob;
+    }
+    const mime = (blob.type || "").toLowerCase();
+    const sub = (mime.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
+    const ext = sub === "jpeg" ? "jpg" : sub || "png";
+    return new File([blob], `pasted_page_${state.pasteCounter}.${ext}`, {
+      type: mime || "image/png",
+    });
+  });
+  switchTab("upload");
+  handleSyllabusFiles(named);
+  el.syllabusImagesTray?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function pasteFromClipboardApi(silent = false) {
+  if (!state.sessionId) {
+    if (!silent) {
+      showError(el.bookUrlError, "Open a book in Step 1 first, then paste syllabus screenshots.");
+    }
+    return;
+  }
+  if (el.uploadSyllabusFieldset?.disabled) return;
+  if (!silent) showError(el.ruleError, "");
+
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+    if (!silent) {
+      showError(
+        el.ruleError,
+        "Your browser does not allow button clipboard read here — press Ctrl+V directly instead."
+      );
+    }
+    return;
+  }
+
+  try {
+    const clipboardItems = await navigator.clipboard.read();
+    const blobs = [];
+    for (const clipItem of clipboardItems) {
+      const imgType = clipItem.types.find((t) => t.toLowerCase().startsWith("image/"));
+      if (imgType) {
+        const blob = await clipItem.getType(imgType);
+        blobs.push(blob);
+      }
+    }
+    if (blobs.length === 0) {
+      if (!silent) {
+        showError(el.ruleError, "No screenshot or image found in clipboard. Take or copy a screenshot first.");
+      }
+      return;
+    }
+    lastPasteHandledAt = Date.now();
+    queuePastedImageFiles(blobs);
+  } catch (err) {
+    if (!silent) {
+      showError(
+        el.ruleError,
+        "Clipboard access was blocked by the browser. Click anywhere on the page and press Ctrl+V instead."
+      );
+    }
+  }
+}
+
+el.pasteClipboardBtn?.addEventListener("click", () => pasteFromClipboardApi(false));
+
+function handleGlobalPaste(e) {
+  const cd = e.clipboardData;
+  if (!cd) return;
+
+  const pastedRaw = [];
+  if (cd.items) {
+    for (const item of cd.items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f && (item.type.toLowerCase().startsWith("image/") || isImageFile(f))) {
+          pastedRaw.push(f);
+        }
+      }
+    }
+  }
+  if (pastedRaw.length === 0 && cd.files) {
+    for (const f of cd.files) {
+      if (isImageFile(f)) pastedRaw.push(f);
+    }
+  }
+  if (pastedRaw.length === 0) return; // Plain text/URL paste -> leave 100% native
+
+  if (!state.sessionId) {
+    showError(
+      el.bookUrlError,
+      "Open a book in Step 1 first, then press Ctrl+V to paste syllabus screenshots."
+    );
+    return;
+  }
+  if (el.uploadSyllabusFieldset?.disabled) return;
+
+  e.preventDefault();
+  lastPasteHandledAt = Date.now();
+  queuePastedImageFiles(pastedRaw);
+}
+
+// Capture-phase listener catches Ctrl+V image paste reliably even inside custom controls
+document.addEventListener("paste", handleGlobalPaste, true);
+
+// Fallback for Windows/Chrome focus edge cases where document paste doesn't dispatch on non-editable body
+window.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "v") return;
+  if (!state.sessionId || el.uploadSyllabusFieldset?.disabled) return;
+  const active = document.activeElement;
+  const tag = active?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || active?.isContentEditable) return;
+  setTimeout(() => {
+    if (Date.now() - lastPasteHandledAt > 150 && navigator.clipboard?.read) {
+      pasteFromClipboardApi(true);
+    }
+  }, 80);
 });
 
 async function loadSyllabusFromUrl() {
@@ -680,6 +1044,7 @@ async function loadSyllabusFromUrl() {
       body: JSON.stringify({
         url,
         action: el.uploadSyllabusAction.value,
+        ...getAiPayload(),
       }),
     });
     const data = await res.json();
@@ -719,6 +1084,7 @@ el.parseTextBtn.addEventListener("click", async () => {
       body: JSON.stringify({
         text,
         action: el.textSyllabusAction.value,
+        ...getAiPayload(),
       }),
     });
     const data = await res.json();
@@ -1238,5 +1604,6 @@ el.exportBtn.addEventListener("click", async () => {
 });
 
 // Initialize clean flow state and load saved library on startup
+initAiSettings();
 updateFlowUI();
 loadSavedBooks();

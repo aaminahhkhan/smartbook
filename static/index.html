@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -128,11 +128,32 @@
                   id="syllabusFileInput"
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.md,.json"
+                  multiple
                   hidden
                 />
                 <span class="upload-title">Upload Smart Syllabus</span>
-                <span class="upload-hint">PDF, photo, or screenshot</span>
+                <span class="upload-hint">PDF, multiple photos, or press Ctrl+V to paste</span>
               </label>
+
+              <div class="paste-btn-row">
+                <button id="pasteClipboardBtn" class="btn btn-secondary btn-sm btn-full" type="button">
+                  📋 Paste Screenshot (Ctrl+V)
+                </button>
+              </div>
+
+              <div id="syllabusImagesTray" class="queued-images-tray hidden">
+                <div class="queued-images-header">
+                  <span>Queued Images (<strong id="queuedImagesCount">0</strong>)</span>
+                  <button id="clearQueuedImagesBtn" class="btn-link btn-link-sm" type="button">Clear all</button>
+                </div>
+                <div id="queuedImagesList" class="queued-images-grid"></div>
+                <button id="processQueuedImagesBtn" class="btn btn-primary btn-full" type="button">
+                  Read &amp; Mark Syllabus
+                </button>
+                <p class="queued-images-hint">
+                  Add or press Ctrl+V to paste more pages anytime, then click Read &amp; Mark.
+                </p>
+              </div>
 
               <div class="or-divider"><span>or paste a link</span></div>
               <div class="url-row">
@@ -146,13 +167,57 @@
               </div>
 
               <details class="more-options">
-                <summary>Options</summary>
+                <summary>Options &amp; Free AI Reader</summary>
                 <div class="more-options-body">
                   <label class="field-label" for="uploadSyllabusAction">What does this syllabus list?</label>
                   <select id="uploadSyllabusAction" class="input">
                     <option value="exclude">Excluded topics (mark in red)</option>
                     <option value="include">Included topics only (highlight green)</option>
                   </select>
+
+                  <label class="field-label" for="syllabusAiMode">Free AI Reader (for any custom layout)</label>
+                  <select id="syllabusAiMode" class="input">
+                    <option value="auto">Auto — Offline first, Free AI if needed</option>
+                    <option value="ai">Always use Free AI Reader</option>
+                    <option value="offline">Offline only (no AI)</option>
+                  </select>
+
+                  <div id="aiProviderSection" class="ai-options-panel">
+                    <label class="field-label" for="syllabusAiProvider">Free AI provider</label>
+                    <select id="syllabusAiProvider" class="input">
+                      <option value="gemini">Google Gemini (Free API key)</option>
+                      <option value="ollama">Local Ollama (100% offline free)</option>
+                    </select>
+
+                    <div id="geminiKeyWrap">
+                      <label class="field-label" for="geminiApiKey">Free Gemini API Key</label>
+                      <input
+                        id="geminiApiKey"
+                        class="input"
+                        type="password"
+                        autocomplete="off"
+                        placeholder="Paste free Gemini API key (optional)"
+                      />
+                      <p class="ai-helper" id="geminiKeyHint">
+                        Free at
+                        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+                        (stored only in your browser).
+                      </p>
+                    </div>
+
+                    <div id="ollamaConfigWrap" class="hidden">
+                      <div class="two-col">
+                        <div>
+                          <label class="field-label" for="ollamaModel">Model</label>
+                          <input id="ollamaModel" class="input" type="text" value="qwen2.5:7b" />
+                        </div>
+                        <div>
+                          <label class="field-label" for="ollamaUrl">Ollama URL</label>
+                          <input id="ollamaUrl" class="input" type="url" value="http://127.0.0.1:11434" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </details>
             </fieldset>
@@ -485,6 +550,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

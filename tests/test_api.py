@@ -432,3 +432,51 @@ def test_saved_books_library_and_url_cache_persistence(tmp_path: Path, monkeypat
     assert deleted.status_code == 200
     assert deleted.json()["books"] == []
     assert client2.get("/api/books/saved").json()["books"] == []
+
+
+def test_upload_multiple_syllabus_images_and_reject_mixed_batch(tmp_path: Path):
+    client = TestClient(create_app(storage_root=tmp_path / "storage"))
+    sample_path = create_sample_scanned_pdf(tmp_path / "book.pdf", num_pages=25)
+
+    up_book = client.post(
+        "/api/books/upload",
+        files={"file": ("book.pdf", sample_path.read_bytes(), "application/pdf")},
+    )
+    assert up_book.status_code == 200
+    session_id = up_book.json()["session_id"]
+
+    img1 = _make_syllabus_png(["Exclude pages 2 to 3"])
+    img2 = _make_syllabus_png(["Exclude pages 6 to 7"])
+    img3 = _make_syllabus_png(["Exclude pages 10 to 11"])
+
+    multi_res = client.post(
+        f"/api/books/{session_id}/syllabus/upload",
+        files=[
+            ("files", ("pasted_1.png", img1, "image/png")),
+            ("files", ("pasted_2.png", img2, "image/png")),
+            ("files", ("pasted_3.png", img3, "image/png")),
+        ],
+        data={"action": "exclude"},
+    )
+    assert multi_res.status_code == 200
+    job_id = multi_res.json()["job_id"]
+    job_data = {}
+    for _ in range(150):
+        job_data = client.get(f"/api/books/{session_id}/jobs/{job_id}").json()
+        if job_data["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert job_data["status"] == "done"
+    assert job_data["marked_pages"] == [2, 3, 6, 7, 10, 11]
+
+    # Mixed image + PDF batch should return 400 clearly
+    mixed_res = client.post(
+        f"/api/books/{session_id}/syllabus/upload",
+        files=[
+            ("files", ("pasted_1.png", img1, "image/png")),
+            ("files", ("notes.txt", b"Exclude page 4", "text/plain")),
+        ],
+        data={"action": "exclude"},
+    )
+    assert mixed_res.status_code == 400
+    assert "multiple syllabus images" in mixed_res.json()["detail"].lower()
